@@ -29,6 +29,17 @@ const sa = run('apply', path.join(dir, 'story.manga.json'), path.join(dir, 'shap
 check(sa.ok && sa.results[2].id === 'cut1', '図形を追加して型抜きで結合できる');
 const si = run('info', path.join(dir, 'story.manga.json'));
 check(si.pages[0].items.some(x => x.id === 'cut1' && x.type === 'shape' && x.shape === 'path' && x.fill === '#ffffff') && !si.pages[0].items.some(x => x.id === 'rc1' || x.id === 'el1') && si.pages[1].items.some(x => x.id === 'tri' && x.vertices === 3), 'info に結合した図形と自由な多角形が出る');
+fs.writeFileSync(path.join(dir, 'crop.json'), JSON.stringify([
+  { op: 'image', page: 1, src: path.join(dir, 'work', 'person.jpg'), id: 'crop1', at: [0.5, 0.5], width: 0.2, crop: [0.25, 0, 0.75, 0.5] },
+  { op: 'set', id: 'crop1', crop: [0.25, 0, 0.5, 0.5] },
+]));
+const ca = run('apply', path.join(dir, 'story.manga.json'), path.join(dir, 'crop.json'));
+const cinfo = run('info', path.join(dir, 'story.manga.json'), '--page', '1'), ci = cinfo.pages[0].items.find(x => x.id === 'crop1'), h0 = cinfo.frame.w * 0.2 / 0.75;
+// person.jpg is 900x1200: the first crop is 450x600 px, the second 225x600 px at the same scale
+check(ca.ok && ci && ci.crop.join() === '0.25,0,0.5,0.5' && Math.abs(ci.box[3] - h0) < 2 && Math.abs(ci.box[2] / ci.box[3] - 0.375) < 0.01, '自由配置の画像をトリミングでき、set で範囲を変えても位置と縮尺が保たれる');
+let badCrop;
+try { execFileSync(process.execPath, [bin, 'apply', path.join(dir, 'story.manga.json'), '-'], { input: JSON.stringify([{ op: 'image', page: 1, panel: 1, crop: [0, 0, 0.5, 0.5] }]), encoding: 'utf8' }); } catch (err) { badCrop = JSON.parse(err.stdout); }
+check(badCrop && badCrop.ok === false && /zoom/.test(badCrop.hint), 'コマの画像に crop を付けるとヒントが返る');
 const r = run('render', path.join(dir, 'story.manga.json'), '-o', path.join(dir, 'final', 'p{n}.jpg'), '--page', 'all', '--scale', '0.5');
 check(r.ok && r.files.length === 2 && r.files[0].width === 910, 'JPEGで縮小書き出しできる');
 let bad;

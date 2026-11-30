@@ -172,7 +172,47 @@ function makeEffect(kind, box, clip, o = {}) {
 }
 function makeImageItem(assetId, x, y, maxSide) {
   const a = project.assets[assetId], s = Math.min(maxSide / a.w, maxSide / a.h);
-  return Object.assign(baseItem('image', x, y, a.w * s, a.h * s), { asset: assetId, keep: true, fx: false, fy: false, gray: false, bright: 100, contrast: 100, mode: 'normal', thr: 128, dot: Math.max(3, Math.round(U() * 0.6)) });
+  return Object.assign(baseItem('image', x, y, a.w * s, a.h * s), { asset: assetId, keep: true, crop: null, fx: false, fy: false, gray: false, bright: 100, contrast: 100, mode: 'normal', thr: 128, dot: Math.max(3, Math.round(U() * 0.6)) });
+}
+/* Trimming of a free image: crop is { x, y, w, h } as fractions (0-1) of the original image,
+   or null for the whole image. The item's box (w, h) always shows exactly the cropped part. */
+const MIN_CROP = 0.01;
+function normCrop(c) {
+  if (!c || typeof c !== 'object') return null;
+  let x = +c.x, y = +c.y, w = +c.w, h = +c.h;
+  if (![x, y, w, h].every(Number.isFinite)) return null;
+  x = clamp(x, 0, 1 - MIN_CROP); y = clamp(y, 0, 1 - MIN_CROP);
+  w = clamp(w, MIN_CROP, 1 - x); h = clamp(h, MIN_CROP, 1 - y);
+  if (x < 1e-6 && y < 1e-6 && w > 1 - 1e-6 && h > 1 - 1e-6) return null;
+  return { x: round(x, 1e5), y: round(y, 1e5), w: round(w, 1e5), h: round(h, 1e5) };
+}
+const cropOf = it => it.crop || { x: 0, y: 0, w: 1, h: 1 };
+/* width / height of the visible (cropped) part, in the image's own pixels */
+function cropAspect(it) { const a = project.assets[it.asset], c = cropOf(it); return a ? (a.w * c.w) / (a.h * c.h) : it.w / Math.max(1e-6, it.h); }
+/* the crop as seen on the page (flips mirror it), and back: both are the same mapping */
+function cropView(c, fx, fy) { return { x: fx ? 1 - c.x - c.w : c.x, y: fy ? 1 - c.y - c.h : c.y, w: c.w, h: c.h }; }
+/* the whole (uncropped) image in the item's local coordinates */
+function cropFrame(it) {
+  const v = cropView(cropOf(it), it.fx, it.fy), W = it.w / v.w, H = it.h / v.h;
+  return { x1: -it.w / 2 - v.x * W, y1: -it.h / 2 - v.y * H, w: W, h: H };
+}
+/* Set a new crop while keeping the image where it is on the page: the box shrinks or grows around it. */
+function setCrop(it, crop) {
+  const F = cropFrame(it), r = rad(it.rot || 0), c = normCrop(crop) || { x: 0, y: 0, w: 1, h: 1 }, v = cropView(c, it.fx, it.fy);
+  const w = F.w * v.w, h = F.h * v.h, lc = [F.x1 + F.w * v.x + w / 2, F.y1 + F.h * v.y + h / 2], p = V.add([it.x, it.y], V.rot(lc, r));
+  it.x = p[0]; it.y = p[1]; it.w = Math.max(1, w); it.h = Math.max(1, h); it.crop = normCrop(c);
+  return it;
+}
+/* the largest crop of the given aspect (width / height in page terms) centred on the current crop */
+function cropToAspect(it, ar) {
+  const a = project.assets[it.asset];
+  if (!a || !(ar > 0)) return it;
+  const c = cropOf(it), F = cropFrame(it);
+  // on the page the crop's aspect is (w * F.w) / (h * F.h)
+  let w = 1, h = F.w / (F.h * ar);
+  if (h > 1) { h = 1; w = ar * F.h / F.w; }
+  const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+  return setCrop(it, { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h });
 }
 function normalizeItem(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -181,7 +221,7 @@ function normalizeItem(raw) {
   if (raw.type === 'bubble') base = makeBubble(x, y, { autoFit: false });
   else if (raw.type === 'text') base = makeText(x, y);
   else if (raw.type === 'effect') { if (!['focus', 'speed', 'flash', 'tone'].includes(raw.kind)) return null; base = makeEffect(raw.kind, { cx: x, cy: y, w: 100, h: 100 }, null); }
-  else if (raw.type === 'image') base = Object.assign(baseItem('image', x, y, 100, 100), { asset: null, keep: true, fx: false, fy: false, gray: false, bright: 100, contrast: 100, mode: 'normal', thr: 128, dot: 12 });
+  else if (raw.type === 'image') base = Object.assign(baseItem('image', x, y, 100, 100), { asset: null, keep: true, crop: null, fx: false, fy: false, gray: false, bright: 100, contrast: 100, mode: 'normal', thr: 128, dot: 12 });
   else if (raw.type === 'shape') base = makeShape(isShapeKind(raw.shape) ? raw.shape : 'rect', x, y);
   else return null;
   const def = Object.assign({}, base), out = Object.assign(base, raw);
@@ -189,6 +229,7 @@ function normalizeItem(raw) {
   if ('text' in def && typeof out.text !== 'string') out.text = String(out.text ?? '');
   for (const k of ['x', 'y', 'w', 'h', 'rot', 'opacity']) if (typeof out[k] !== 'number' || !isFinite(out[k])) out[k] = def[k];
   if (out.type === 'shape' && !normalizeShape(out, def)) return null;
+  if (out.type === 'image') out.crop = normCrop(out.crop);
   if (!out.id) out.id = uid('it');
   return out;
 }
@@ -1087,14 +1128,22 @@ function drawImageItem(ctx, it) {
   const a = project.assets[it.asset], hw = it.w / 2, hh = it.h / 2;
   if (!a) return;
   if (!PLATFORM.image(it.asset)) { PLATFORM.missingImage(it.asset); return; }
+  const c = cropOf(it);
   if (it.mode === 'halftone') {
-    const map = (x, y) => { let u = x / it.w + 0.5, v = y / it.h + 0.5; if (it.fx) u = 1 - u; if (it.fy) v = 1 - v; return [u * a.w, v * a.h]; };
+    const map = (x, y) => { let u = x / it.w + 0.5, v = y / it.h + 0.5; if (it.fx) u = 1 - u; if (it.fy) v = 1 - v; return [(c.x + u * c.w) * a.w, (c.y + v * c.h) * a.h]; };
     drawHalftone(ctx, it.asset, -hw, -hh, hw, hh, map, it);
     return;
   }
   ctx.save(); ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1);
   const src = pickSource(it.asset, it, ctx);
-  if (src) ctx.drawImage(src, -hw, -hh, it.w, it.h);
+  if (src) {
+    if (!it.crop) ctx.drawImage(src, -hw, -hh, it.w, it.h);
+    else {
+      // the source may be a downscaled processed copy, so crop in its own pixels
+      const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+      ctx.drawImage(src, c.x * sw, c.y * sh, Math.max(1e-3, c.w * sw), Math.max(1e-3, c.h * sh), -hw, -hh, it.w, it.h);
+    }
+  }
   ctx.restore();
 }
 function drawEffect(ctx, it) {

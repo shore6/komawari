@@ -1,5 +1,5 @@
 /* ================= editor state & view ================= */
-const ed = { pi: 0, sel: null, sels: [], tool: 'select', view: { z: 0.3, ox: 0, oy: 0 }, autoFit: true, drag: null, hover: null, dropPanel: null, space: false, guides: true, numbers: false, clip: null, inline: null, changes: 0, saved: 0, pinch: null, lastTap: null, exp: null, pick: null, fontTarget: null, isSample: false, vedit: null, pen: null, multiMode: false, vtap: null };
+const ed = { pi: 0, sel: null, sels: [], tool: 'select', view: { z: 0.3, ox: 0, oy: 0 }, autoFit: true, drag: null, hover: null, dropPanel: null, space: false, guides: true, numbers: false, clip: null, inline: null, changes: 0, saved: 0, pinch: null, lastTap: null, exp: null, pick: null, fontTarget: null, isSample: false, vedit: null, crop: null, pen: null, multiMode: false, vtap: null };
 const stage = $('#stage'), cv = $('#cv'), ctx = cv.getContext('2d'), inlineEd = $('#inlineEd');
 const BLUE = '#1689d6', RED = '#e2352a';
 let dpr = 1, cw = 0, ch = 0, rafId = 0;
@@ -20,6 +20,7 @@ function selectedObj() {
 }
 function selItems() { const s = selectedObj(); return !s || s.kind === 'panel' ? [] : s.kind === 'multi' ? s.objs : [s.obj]; }
 const vEditing = it => !!it && it.type === 'shape' && it.shape === 'path' && ed.vedit === it.id;
+const cropEditing = it => !!it && it.type === 'image' && ed.crop === it.id;
 const S = (x, y) => [x * ed.view.z + ed.view.ox, y * ed.view.z + ed.view.oy];
 const toPage = sp => [(sp[0] - ed.view.ox) / ed.view.z, (sp[1] - ed.view.oy) / ed.view.z];
 function evPos(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
@@ -84,6 +85,7 @@ function drawOverlay() {
     if (sel.kind === 'panel') drawPanelSel(c, sel.obj);
     else if (sel.kind === 'multi') for (const it of sel.objs) drawItemBox(c, it);
     else if (vEditing(sel.obj)) drawVertexEdit(c, sel.obj);
+    else if (cropEditing(sel.obj)) drawCropEdit(c, sel.obj);
     else drawItemSel(c, sel.obj);
   }
   if (d && d.type === 'marquee' && d.moved) {
@@ -115,6 +117,39 @@ function drawVertexEdit(c, it) {
   }
   c.lineWidth = 1.5;
   for (const ring of rings) for (const q of ring) { c.fillStyle = BLUE; c.strokeStyle = '#fff'; c.fillRect(q[0] - 5, q[1] - 5, 10, 10); c.strokeRect(q[0] - 5, q[1] - 5, 10, 10); }
+}
+/* trimming an image: the hidden part of the image shows faintly around the box */
+function cropHandles(it) {
+  const r = rad(it.rot || 0), hs = [], small = Math.min(it.w, it.h) * ed.view.z < 44;
+  for (const hx of [-1, 0, 1]) for (const hy of [-1, 0, 1]) if ((hx || hy) && !(small && (!hx || !hy))) hs.push({ k: 'crop', hx, hy, pos: V.add([it.x, it.y], V.rot([hx * it.w / 2, hy * it.h / 2], r)) });
+  return hs;
+}
+function drawCropEdit(c, it) {
+  const F = cropFrame(it), z = ed.view.z, r = rad(it.rot || 0), s0 = S(it.x, it.y), hw = it.w / 2, hh = it.h / 2;
+  c.save();
+  c.translate(s0[0], s0[1]); c.rotate(r); c.scale(z, z);
+  const src = PLATFORM.image(it.asset);
+  if (src) {
+    c.save();
+    c.beginPath(); c.rect(F.x1, F.y1, F.w, F.h); c.rect(-hw, -hh, it.w, it.h); c.clip('evenodd');
+    c.globalAlpha = 0.42;
+    c.translate(F.x1 + F.w / 2, F.y1 + F.h / 2); c.scale(it.fx ? -1 : 1, it.fy ? -1 : 1);
+    c.drawImage(src, -F.w / 2, -F.h / 2, F.w, F.h);
+    c.restore();
+  }
+  c.lineWidth = 1 / z; c.strokeStyle = 'rgba(22,137,214,.7)'; c.setLineDash([4 / z, 3 / z]); c.strokeRect(F.x1, F.y1, F.w, F.h); c.setLineDash([]);
+  c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1 / z; c.beginPath();
+  for (const t of [1 / 3, 2 / 3]) { c.moveTo(-hw + it.w * t, -hh); c.lineTo(-hw + it.w * t, hh); c.moveTo(-hw, -hh + it.h * t); c.lineTo(hw, -hh + it.h * t); }
+  c.stroke();
+  c.strokeStyle = BLUE; c.lineWidth = 2 / z; c.strokeRect(-hw, -hh, it.w, it.h);
+  c.restore();
+  for (const h of cropHandles(it)) {
+    const s = S(...h.pos);
+    c.save(); c.translate(s[0], s[1]); c.rotate(r); c.fillStyle = BLUE; c.strokeStyle = '#fff'; c.lineWidth = 1.5;
+    if (h.hx && h.hy) { c.scale(-h.hx, -h.hy); c.beginPath(); [[-2, -2], [13, -2], [13, 3], [3, 3], [3, 13], [-2, 13]].forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill(); c.stroke(); }
+    else { const w = h.hx ? 5 : 16, hgt = h.hx ? 16 : 5; c.fillRect(-w / 2, -hgt / 2, w, hgt); c.strokeRect(-w / 2, -hgt / 2, w, hgt); }
+    c.restore();
+  }
 }
 /* the polygon being drawn with the 自由形 tool */
 function drawPen(c) {
@@ -241,6 +276,10 @@ function handleAt(sp, sel) {
     }
     return null;
   }
+  if (sel.kind === 'item' && cropEditing(sel.obj)) {
+    for (const h of cropHandles(sel.obj)) { const s = S(...h.pos); if (Math.hypot(s[0] - sp[0], s[1] - sp[1]) <= 11) return h; }
+    return null;
+  }
   if (sel.kind === 'panel') {
     const pts = sel.obj.pts, n = pts.length;
     for (let i = 0; i < n; i++) { const s = S(...pts[i]); if (Math.hypot(s[0] - sp[0], s[1] - sp[1]) <= 9) return { k: 'vertex', i }; }
@@ -257,6 +296,7 @@ function handleCursor(h, sel) {
   if (h.k === 'edge') { const p = sel.obj.pts, a = p[h.i], b = p[(h.i + 1) % p.length], ang = Math.abs(Math.atan2(b[1] - a[1], b[0] - a[0])) % Math.PI; return ang < 0.5 || ang > Math.PI - 0.5 ? 'ns-resize' : Math.abs(ang - Math.PI / 2) < 0.5 ? 'ew-resize' : 'move'; }
   if (h.k === 'tail' || h.k === 'center') return 'crosshair';
   if (h.k === 'rotate') return 'grab';
+  if (h.k === 'crop') { const a = (Math.atan2(h.hy, h.hx) + rad(sel.obj.rot || 0)) * 180 / Math.PI, i = ((Math.round(a / 45) % 4) + 4) % 4; return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][i]; }
   const a = (Math.atan2(h.hy, h.hx) + rad(sel.obj.rot || 0)) * 180 / Math.PI, i = ((Math.round(a / 45) % 4) + 4) % 4;
   return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][i];
 }
@@ -278,6 +318,11 @@ function onDown(e) {
   if (ed.tool === 'pen') { penDown(p, sp, e); return; }
   const sel = selectedObj(), h = handleAt(sp, sel);
   if (h) { startHandle(sel, h, p, sp, e); return; }
+  if (sel && sel.kind === 'item' && cropEditing(sel.obj)) {
+    // inside the whole image: drag it under the box; elsewhere: finish trimming
+    if (inCropFrame(sel.obj, p)) { const it = sel.obj; ed.drag = { type: 'croppan', id: it.id, o: clone(it), F: cropFrame(it), start: p, sp, moved: false }; return; }
+    endCropEdit();
+  }
   const hits = hitStack(p);
   if (e.shiftKey || e.ctrlKey || e.metaKey || ed.multiMode) {
     // add to or remove from the selection; dragging from an empty spot selects by area
@@ -309,6 +354,7 @@ function startHandle(sel, h, p, sp, e) {
     return;
   }
   const it = sel.obj;
+  if (h.k === 'crop') { ed.drag = { type: 'crop', id: it.id, o: clone(it), F: cropFrame(it), h, start: p, sp, moved: false }; return; }
   if (h.k === 'svert' || h.k === 'smid') {
     const o = clone(it);
     let i = h.i;
@@ -371,6 +417,8 @@ function onMove(e) {
     case 'svert': moveShapeVertex(d, e.altKey ? p : snapPt(p, null)); break;
     case 'panimg': { const pn = findPanel(d.id); if (!pn || !pn.img) break; pn.img.cx = d.ocx + p[0] - d.start[0]; pn.img.cy = d.ocy + p[1] - d.start[1]; setCursor('grabbing'); break; }
     case 'resize': doResize(d, p, sh); break;
+    case 'crop': doCropResize(d, p, sh); break;
+    case 'croppan': doCropPan(d, p); setCursor('grabbing'); break;
     case 'scale': {
       const it = findItem(d.id), o = d.o; if (!it) break;
       const f = clamp(V.dist(p, [o.x, o.y]) / Math.max(1, V.dist(d.start, [o.x, o.y])), 0.05, 40);
@@ -417,7 +465,7 @@ function onUp(e) {
   }
   if (d.moved) {
     if (d.type === 'move') reclipMoved(findItem(d.id));
-    if (d.type === 'resize' || d.type === 'scale' || d.type === 'rotate') syncSizeFields();
+    if (d.type === 'resize' || d.type === 'scale' || d.type === 'rotate' || d.type === 'crop' || d.type === 'croppan') syncSizeFields();
     if (d.type === 'vertex') refitEffects(curPage(), d.id, d.orig);
     if (d.type === 'edge') for (const [id, pts] of d.orig) refitEffects(curPage(), id, pts);
     commit(); requestRender(); return;
@@ -431,11 +479,12 @@ function checkDoubleTap(sp) {
 }
 function onDouble(p) {
   if (ed.tool !== 'select') return;
+  if (ed.crop) { endCropEdit(); return; }
   for (const h of hitStack(p)) {
     if (h.kind === 'item') {
       const it = findItem(h.id);
       if (it.type === 'bubble' || it.type === 'text') { select(it.id); openInline(it); return; }
-      if (it.type === 'image') { select(it.id); return; }
+      if (it.type === 'image') { if (ed.sel !== it.id) select(it.id); toggleCropEdit(it); return; }
       if (it.type === 'shape') { if (ed.sel !== it.id) select(it.id); if (it.shape === 'path') toggleVertexEdit(it); return; }
       continue;
     }
@@ -450,6 +499,7 @@ function updateHover(sp, p, e) {
   else {
     const sel = selectedObj(), h = handleAt(sp, sel);
     if (h) cur = handleCursor(h, sel);
+    else if (sel && sel.kind === 'item' && cropEditing(sel.obj) && inCropFrame(sel.obj, p)) cur = 'grab';
     else { const hits = hitStack(p); if (hits.length) { const t = hits[0]; if (t.kind === 'item') cur = 'move'; else { hov = t.id; const pn = findPanel(t.id); cur = pn.img && pn.id === ed.sel ? 'grab' : 'pointer'; } } }
   }
   if (hov !== ed.hover) { ed.hover = hov; requestRender(); }
@@ -470,6 +520,7 @@ function onWheel(e) {
   const sp = evPos(e);
   if (e.ctrlKey || e.metaKey) { zoomAt(sp[0], sp[1], Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025))); return; }
   const sel = selectedObj(), p = toPage(sp);
+  if (sel && sel.kind === 'item' && cropEditing(sel.obj) && inCropFrame(sel.obj, p) && !e.shiftKey) { zoomCrop(sel.obj, p, Math.exp(-e.deltaY * (e.deltaMode ? 0.03 : 0.0015))); return; }
   if (sel && sel.kind === 'panel' && sel.obj.img && pointInPoly(p, sel.obj.pts) && !e.shiftKey) { zoomPanelImage(sel.obj, p, Math.exp(-e.deltaY * (e.deltaMode ? 0.03 : 0.0015))); return; }
   const k = e.deltaMode ? 30 : 1;
   ed.view.ox -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k; ed.view.oy -= (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k;
@@ -554,6 +605,69 @@ function doResize(d, p, shift) {
     it.tail.x = round(l[0], 10); it.tail.y = round(l[1], 10);
   }
 }
+/* ---- trimming (crop) of free images ---- */
+function inCropFrame(it, p) { const F = cropFrame(it), l = V.rot(V.sub(p, [it.x, it.y]), -rad(it.rot || 0)), tol = 4 / ed.view.z; return l[0] >= F.x1 - tol && l[0] <= F.x1 + F.w + tol && l[1] >= F.y1 - tol && l[1] <= F.y1 + F.h + tol; }
+/* put the box at local rect x1..x2 / y1..y2 of the original item o, inside its whole image F */
+function applyCropBox(it, o, F, x1, y1, x2, y2) {
+  const r = rad(o.rot || 0), v = { x: (x1 - F.x1) / F.w, y: (y1 - F.y1) / F.h, w: (x2 - x1) / F.w, h: (y2 - y1) / F.h };
+  const c = V.add([o.x, o.y], V.rot([(x1 + x2) / 2, (y1 + y2) / 2], r));
+  it.x = c[0]; it.y = c[1]; it.w = x2 - x1; it.h = y2 - y1; it.crop = normCrop(cropView(v, o.fx, o.fy));
+}
+function doCropResize(d, p, keep) {
+  const it = findItem(d.id), o = d.o, F = d.F;
+  if (!it) return;
+  const q = V.rot(V.sub(p, [o.x, o.y]), -rad(o.rot || 0)), { hx, hy } = d.h, min = Math.max(1, 12 / ed.view.z);
+  const fx1 = F.x1, fx2 = F.x1 + F.w, fy1 = F.y1, fy2 = F.y1 + F.h;
+  let x1 = -o.w / 2, x2 = o.w / 2, y1 = -o.h / 2, y2 = o.h / 2;
+  if (hx === -1) x1 = clamp(q[0], fx1, x2 - min); if (hx === 1) x2 = clamp(q[0], x1 + min, fx2);
+  if (hy === -1) y1 = clamp(q[1], fy1, y2 - min); if (hy === 1) y2 = clamp(q[1], y1 + min, fy2);
+  if (keep) {
+    // Shift keeps the box's proportions, shrinking it if it would leave the image
+    const ar = o.w / o.h, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    let w = x2 - x1, h = y2 - y1;
+    if (hx && hy) { if (w / h > ar) h = w / ar; else w = h * ar; } else if (hx) h = w / ar; else w = h * ar;
+    const room = (dir, a1, a2, m, f1, f2) => dir === -1 ? a2 - f1 : dir === 1 ? f2 - a1 : 2 * Math.min(m - f1, f2 - m);
+    const k = Math.min(1, room(hx, x1, x2, mx, fx1, fx2) / w, room(hy, y1, y2, my, fy1, fy2) / h);
+    w *= k; h *= k;
+    if (hx === -1) x1 = x2 - w; else if (hx === 1) x2 = x1 + w; else { x1 = mx - w / 2; x2 = mx + w / 2; }
+    if (hy === -1) y1 = y2 - h; else if (hy === 1) y2 = y1 + h; else { y1 = my - h / 2; y2 = my + h / 2; }
+  }
+  applyCropBox(it, o, F, x1, y1, x2, y2);
+}
+/* drag the image under a fixed box */
+function doCropPan(d, p) {
+  const it = findItem(d.id), o = d.o, F = d.F;
+  if (!it) return;
+  const t = V.rot(V.sub(p, d.start), -rad(o.rot || 0)), hw = o.w / 2, hh = o.h / 2;
+  const nx1 = clamp(F.x1 + t[0], hw - F.w, -hw), ny1 = clamp(F.y1 + t[1], hh - F.h, -hh);
+  applyCropBox(it, o, { x1: nx1, y1: ny1, w: F.w, h: F.h }, -hw, -hh, hw, hh);
+}
+/* wheel while trimming: zoom the image inside the box around the pointer */
+function zoomCrop(it, p, f) {
+  const F = cropFrame(it), l = V.rot(V.sub(p, [it.x, it.y]), -rad(it.rot || 0)), hw = it.w / 2, hh = it.h / 2;
+  // f > 1 enlarges the image (a tighter crop); it can never get smaller than the box
+  const s = Math.max(f, it.w / F.w, it.h / F.h), W = F.w * s, Hh = F.h * s;
+  if (W > it.w / MIN_CROP || Hh > it.h / MIN_CROP) return;
+  const x1 = clamp(l[0] - (l[0] - F.x1) * s, hw - W, -hw), y1 = clamp(l[1] - (l[1] - F.y1) * s, hh - Hh, -hh);
+  applyCropBox(it, clone(it), { x1, y1, w: W, h: Hh }, -hw, -hh, hw, hh);
+  requestRender(); scheduleCommit(); syncCropFields(it);
+}
+function startCropEdit(it) {
+  if (!it || it.type !== 'image' || it.locked) return;
+  if (ed.sel !== it.id || selectedObj().kind !== 'item') select(it.id);
+  if (ed.inline) closeInline();
+  ed.crop = it.id;
+  $('#hint').textContent = HINTS.crop;
+  buildProps(); requestRender();
+}
+function endCropEdit(quiet) {
+  if (!ed.crop) return;
+  ed.crop = null;
+  flushCommit();
+  $('#hint').textContent = HINTS[ed.tool] || '';
+  if (!quiet) { buildProps(); requestRender(); }
+}
+function toggleCropEdit(it) { if (ed.crop === it.id) endCropEdit(); else startCropEdit(it); }
 function linkedEdges(page, id, i) {
   const L = project.layout, maxGap = Math.max(L.gx, L.gy) * 1.6 + (L.bw || 0) * 2 + 4;
   const key = (pid, j) => pid + ':' + j, seen = new Set([key(id, i)]), out = [{ id, i }], queue = [{ id, i }];
@@ -630,6 +744,7 @@ function restoreSnap(s) {
   ed.pi = clamp(ed.pi, 0, project.pages.length - 1);
   if (ed.sel && !selectedObj()) ed.sel = null;
   if (ed.vedit && !vEditing(findItem(ed.vedit))) endVertexEdit();
+  if (ed.crop && !cropEditing(findItem(ed.crop))) endCropEdit();
   ed.changes++; layoutCache.clear();
   $('#projName').value = project.name;
   if (sized) fitView();
@@ -645,6 +760,7 @@ function select(id) {
   ed.sel = id || null;
   ed.sels = ed.sel && findItem(ed.sel) ? [ed.sel] : [];
   if (ed.vedit && ed.vedit !== ed.sel) endVertexEdit(true);
+  if (ed.crop && ed.crop !== ed.sel) endCropEdit(true);
   buildProps(); renderLayers(); requestRender();
   $('#bRight').classList.toggle('ping', !!id);
 }
@@ -655,6 +771,7 @@ function selectMany(ids) {
   if (ed.inline) closeInline();
   ed.sels = ids; ed.sel = ids[ids.length - 1];
   if (ed.vedit) endVertexEdit(true);
+  if (ed.crop) endCropEdit(true);
   buildProps(); renderLayers(); requestRender();
   $('#bRight').classList.add('ping');
 }
@@ -668,6 +785,7 @@ function selectAll() { const ids = curPage().items.filter(it => !it.hidden && !i
 function setTool(t) {
   if (t !== 'pen' && ed.pen) cancelPen();
   if (t !== 'select' && ed.vedit) endVertexEdit();
+  if (t !== 'select' && ed.crop) endCropEdit();
   ed.tool = t;
   $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   $('#bShape').classList.toggle('on', t === 'pen');
@@ -680,6 +798,7 @@ const HINTS = {
   hand: 'ドラッグで表示を移動／Ctrl+ホイールで拡大縮小',
   pen: 'クリックで頂点を追加／最初の点をクリックか、ダブルクリック・Enterで完成／Backspaceで1つ戻す／Escでやめる（Shiftで15°刻み）',
   vedit: '頂点をドラッグで移動／辺の中央の○をドラッグで頂点を追加／Alt+クリックかダブルクリックで頂点を削除／Escで終了',
+  crop: '枠の角や辺をドラッグで切り取る範囲を調整（Shiftで縦横比を保つ）／中をドラッグで画像を動かす／ホイールで拡大縮小／Enter・Esc・ダブルクリックで完了',
 };
 /* ---- vertex editing of shapes ---- */
 function startVertexEdit(it) {
@@ -899,7 +1018,7 @@ function onKey(e) {
     return;
   }
   if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); }
-  else if (k === 'escape') { if (ed.vedit) { endVertexEdit(); return; } if (ed.drag && (ed.drag.type === 'knife' || ed.drag.type === 'marquee')) ed.drag = null; select(null); setTool('select'); }
+  else if (k === 'escape') { if (ed.vedit) { endVertexEdit(); return; } if (ed.crop) { endCropEdit(); return; } if (ed.drag && (ed.drag.type === 'knife' || ed.drag.type === 'marquee')) ed.drag = null; select(null); setTool('select'); }
   else if (k === 'v') setTool('select');
   else if (k === 'k') setTool('knife');
   else if (k === 'h') setTool('hand');
@@ -912,5 +1031,6 @@ function onKey(e) {
     const s = selectedObj();
     if (s && s.kind === 'item' && (s.obj.type === 'bubble' || s.obj.type === 'text')) { e.preventDefault(); openInline(s.obj); }
     else if (s && s.kind === 'item' && s.obj.type === 'shape' && s.obj.shape === 'path') { e.preventDefault(); toggleVertexEdit(s.obj); }
+    else if (s && s.kind === 'item' && s.obj.type === 'image') { e.preventDefault(); toggleCropEdit(s.obj); }
   }
 }

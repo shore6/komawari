@@ -44,6 +44,8 @@ const ICONS = {
   flash: '<circle cx="12" cy="12" r="3.4"/><path d="M12 2.5v4.2M12 17.3v4.2M2.5 12h4.2M17.3 12h4.2M5.3 5.3l3 3M15.7 15.7l3 3M18.7 5.3l-3 3M8.3 15.7l-3 3"/>',
   tone: '<g fill="currentColor" stroke="none"><circle cx="5.5" cy="5.5" r="1.7"/><circle cx="12" cy="5.5" r="1.7"/><circle cx="18.5" cy="5.5" r="1.7"/><circle cx="8.75" cy="10.5" r="1.7"/><circle cx="15.25" cy="10.5" r="1.7"/><circle cx="5.5" cy="15.5" r="1.7"/><circle cx="12" cy="15.5" r="1.7"/><circle cx="18.5" cy="15.5" r="1.7"/><circle cx="8.75" cy="20.2" r="1.4"/><circle cx="15.25" cy="20.2" r="1.4"/></g>',
   image: '<rect x="3" y="4.5" width="18" height="15" rx="1.5"/><path d="M3 16l5-5 4.5 4.5 3-3L21 18"/><circle cx="15.5" cy="9" r="1.5"/>',
+  crop: '<path d="M6.5 2.5v15h15M2.5 6.5h15v15"/>',
+  check: '<path d="M4.5 12.5l5 5 10-11"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   new: '<path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5M12.5 11v6M9.5 14h6"/>',
