@@ -71,6 +71,13 @@ function syncZoomField() {
   w.querySelector('input').value = String(v); w.querySelector('output').textContent = v + '%';
 }
 
+/* keep the trimming fields in step while the wheel zooms the image */
+function syncCropFields(it) {
+  const c = cropOf(it), v = { t: c.y, b: 1 - c.y - c.h, l: c.x, r: 1 - c.x - c.w };
+  for (const k in v) { const i = $('#c-crop-' + k); if (i && i !== document.activeElement) i.value = fmtNum(round(v[k] * 100, 10)); }
+  for (const k of ['w', 'h']) { const i = $('#c-' + k); if (i && i !== document.activeElement) i.value = fmtNum(it[k]); }
+}
+
 /* ================= properties panel ================= */
 function buildProps() {
   const root = $('#props');
@@ -117,6 +124,7 @@ function propsPage(root) {
   root.append(sec('使い方',
     el('ul', { class: 'tips' },
       el('li', {}, el('b', { text: '画像' }), '：コマへドラッグ＆ドロップ、またはコマをダブルクリック。複数まとめてドロップすると空きコマへ読み順に入ります'),
+      el('li', {}, el('b', { text: 'トリミング' }), '：コマの外に置いた画像をダブルクリックすると、枠をドラッグして一部だけを切り取れます'),
       el('li', {}, el('b', { text: 'コマ割り' }), '：ツールを選んでコマの上をドラッグすると分割。選んだコマの角や辺をドラッグで変形（Altで単独）'),
       el('li', {}, el('b', { text: '吹き出し' }), '：ダブルクリックでセリフを編集。赤い丸をドラッグでしっぽの向き'),
       el('li', {}, el('b', { text: '重なり' }), '：背面のものは Alt+クリック か「レイヤー」タブで選べます'),
@@ -379,17 +387,46 @@ function propsMulti(root, objs) {
     multiModeChk()));
 }
 function propsImageItem(root, it) {
-  const a = project.assets[it.asset];
-  root.append(head('画像（フリー配置）', 'コマの枠を飛び出す人物などに'));
+  const a = project.assets[it.asset], cropping = ed.crop === it.id;
+  root.append(head('画像（フリー配置）', cropping ? 'トリミング中：枠の角や辺をドラッグして、見せる範囲を決めます' : 'コマの枠を飛び出す人物などに'));
+  if (cropping) root.append(propsCrop(it, a));
   root.append(sec('画像',
-    a ? el('div', { class: 'imgrow' }, el('img', { src: libThumb(it.asset), alt: '' }), el('div', { class: 'imgname', text: a.name })) : null,
+    a ? el('div', { class: 'imgrow' }, el('img', { src: libThumb(it.asset), alt: '' }), el('div', { class: 'imgname', text: a.name + (it.crop ? '（トリミング済み）' : '') })) : null,
+    cropping ? null : el('div', { class: 'btns' },
+      btn(it.crop ? 'トリミングを調整' : 'トリミング', () => startCropEdit(it), { icon: 'crop', cls: 'strong', title: '画像の一部を切り取って使います（ダブルクリックでも開始）' }),
+      it.crop ? btn('トリミングを解除', () => { setCrop(it, null); commit(); buildProps(); }) : null),
     chk(it, 'keep', '縦横比を保って拡大縮小（Shiftで一時的に解除）', { silent: true }),
     el('div', { class: 'btns' },
-      btn('元の比率に戻す', () => { if (!a) return; const s = Math.sqrt(it.w * it.h / (a.w * a.h)); it.w = a.w * s; it.h = a.h * s; changed(); buildProps(); }),
+      btn('元の比率に戻す', () => { if (!a) return; const ar = cropAspect(it), s = Math.sqrt(it.w * it.h / ar); it.w = s * ar; it.h = s; changed(); buildProps(); }),
       btn('左右反転', () => { it.fx = !it.fx; changed(); }), btn('上下反転', () => { it.fy = !it.fy; changed(); })),
     el('div', { class: 'two' }, field('幅', num(it, 'w', { min: 10 })), field('高さ', num(it, 'h', { min: 10 })))));
   root.append(sec('画像の加工', ...imageAdjust(it)));
   commonProps(root, it);
+}
+const CROP_RATIOS = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]];
+function propsCrop(it, a) {
+  // how much is cut from each side of the original image, in %
+  const cuts = () => { const c = cropOf(it), pct = v => round(v * 100, 10); return { l: pct(c.x), t: pct(c.y), r: pct(1 - c.x - c.w), b: pct(1 - c.y - c.h) }; };
+  const cut = (k, label) => {
+    const st = cuts();
+    // the other sides come from the current crop, which dragging and the wheel may have changed
+    const apply = () => {
+      const v = Object.assign(cuts(), { [k]: st[k] }), l = clamp(v.l, 0, 99) / 100, t = clamp(v.t, 0, 99) / 100, r = clamp(v.r, 0, 99) / 100, b = clamp(v.b, 0, 99) / 100;
+      setCrop(it, { x: l, y: t, w: Math.max(MIN_CROP, 1 - l - r), h: Math.max(MIN_CROP, 1 - t - b) });
+      syncCropFields(it);
+    };
+    return field(label, num(st, k, { id: 'crop-' + k, min: 0, max: 99, step: 0.5, on: apply }));
+  };
+  return sec('トリミング',
+    el('div', { class: 'btns' },
+      btn('完了', () => endCropEdit(), { icon: 'check', cls: 'strong' }),
+      btn('元に戻す（全体）', () => { setCrop(it, null); changed(); buildProps(); })),
+    field('縦横比', el('div', { class: 'btns' },
+      btn('元画像', () => { if (a) { cropToAspect(it, a.w / a.h); changed(); buildProps(); } }),
+      CROP_RATIOS.map(([l, ar]) => btn(l, () => { cropToAspect(it, ar); changed(); buildProps(); })))),
+    el('div', { class: 'two' }, cut('t', '上を切る %'), cut('b', '下を切る %')),
+    el('div', { class: 'two' }, cut('l', '左を切る %'), cut('r', '右を切る %')),
+    note('％は元の画像（反転する前）に対する割合です。枠の外の薄い部分が切り取られます。中をドラッグで画像を動かし、ホイールで拡大縮小できます。'));
 }
 
 /* ================= layers ================= */

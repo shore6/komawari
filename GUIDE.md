@@ -99,7 +99,7 @@ If `-o` is a folder (ends with `/` or has no extension), files are named like `<
 | `bubble` | `text` (required) `page` `panel` `at`/`xy` `shape` `tail` `vertical` `font` `fontSize`/`scale` `bold` `lineHeight` `letterSpacing` `align` `color` `fill` `stroke` `strokeWidth` `dashed` `width` `height` `rotate` `opacity` `clip` `inside` `id` |
 | `text` | `text` (required) + text fields, `outline` `outlineWidth` `outline2` `outline2Width` `background` (`"#ffffff"` for a narration box) |
 | `sfx` | `text` with sound-effect defaults (extra bold, double outline, slight tilt). Same fields as `text` |
-| `image` | `src` or `asset`, `page` `panel` `fit` (cover / contain) `zoom` `focus` `at` `rotate` `flipX` `flipY` `gray` `brightness` `contrast` `mode` (normal / mono / halftone) `threshold` `dot`. With `free: true` or no `panel`, it is placed freely (`width` / `height` / `rotate` / `clip`) |
+| `image` | `src` or `asset`, `page` `panel` `fit` (cover / contain) `zoom` `focus` `at` `rotate` `flipX` `flipY` `gray` `brightness` `contrast` `mode` (normal / mono / halftone) `threshold` `dot`. With `free: true` or no `panel`, it is placed freely (`width` / `height` / `rotate` / `clip` / `crop`) |
 | `effect` | `kind` (focus / speed / flash / tone, required) `page` `panel` `at`+`size`, plus the fields below |
 | `shape` | `shape` (rect / ellipse / polygon / star) or `points` (free polygon), `page` `panel` `at`/`xy` `size` `width` `height` `fill` `stroke` `strokeWidth`, plus the fields below |
 | `combine` | `ids` (shape ids, required) `mode` (union / subtract / intersect / exclude / fragment; default union) `id` |
@@ -143,6 +143,8 @@ To adjust only a panel's image, use `image` without `src` (e.g. `{"op": "image",
 - `zoom`: multiplier on that size (1.5 = closer). `focus`: the point in the image to show (0–1, e.g. a face position). It is moved to the panel center (or to `at` if given), adjusted automatically so the panel stays filled
 - `mode`: `halftone` (`dot` = dot spacing in px), `mono` (black-and-white threshold; `threshold` 0–255). `gray` `brightness` `contrast` (%)
 - For figures that break out of the panel frame, use free placement (`free: true` or no `panel`). Transparent PNGs work well
+- `crop` (free images only) trims the image before placing it: `[left, top, right, bottom]` of the part to keep, as 0–1 of the original image (before flipping). `width` / `height` then size the trimmed part and keep its proportions. Example: `{ "op": "image", "src": "person.jpg", "at": [0.7, 0.3], "width": 0.25, "crop": [0.3, 0.1, 0.7, 0.6] }` places only the face and chest. With `set`, a new `crop` keeps the image where it is on the page (the box shrinks or grows around it, as in the app) unless you also give `at` / `width` / `height`; `"crop": null` shows the whole image again. `komawari info` reports the current `crop`
+- A panel image is always cut by its panel's shape, so `crop` is not used there; choose what shows with `zoom` and `focus`
 - Images larger than 4096px are downscaled on import. Identical images are stored only once in the project
 
 ## Effects (effect)
