@@ -112,6 +112,7 @@ If `-o` is a folder (ends with `/` or has no extension), files are named like `<
 | `set` | `id` (or `page`+`panel`) and the fields to change. Any field of that item's type works. Giving only `at` moves it |
 | `remove` | `id` (item or panel), or `page`+`panel` (removes the panel and its effects) |
 | `clear` | `page` `what` (items / images / all) |
+| `assets.prune` | (no fields) Deletes every image in the project's library that no page uses (no panel image and no free image). Returns the deleted `id`s and names. Useful after `clear` or replacing images, to keep the `.manga.json` small |
 
 To adjust only a panel's image, use `image` without `src` (e.g. `{"op": "image", "page": 1, "panel": 2, "zoom": 1.4, "focus": [0.5, 0.3]}`).
 

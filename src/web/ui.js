@@ -547,17 +547,14 @@ function libThumb(id) {
   t = c.toDataURL('image/png'); libThumbs.set(id, t);
   return t;
 }
-function usedAssets() {
-  const s = new Set();
-  for (const pg of project.pages) { for (const pn of pg.panels) if (pn.img) s.add(pn.img.asset); for (const it of pg.items) if (it.type === 'image') s.add(it.asset); }
-  return s;
-}
+const usedAssets = usedAssetIds;
 function renderLibrary() {
   const g = $('#libGrid');
   if (!g || !project) return;
   g.textContent = '';
   const ids = Object.keys(project.assets);
   $('#libCount').textContent = ids.length ? ids.length + '枚' : '';
+  $('#libPrune').disabled = !ids.length;
   if (!ids.length) { g.append(el('div', { class: 'empty', text: '読み込んだ画像がここに並びます。「画像を追加」を押すか、ページへ直接ドロップしてください。' })); return; }
   const used = usedAssets();
   for (const id of ids) {
@@ -576,9 +573,18 @@ async function removeAsset(id) {
   const used = usedAssets().has(id);
   if (used && !await confirmBox('この画像はページで使われています。ページからも取り除きますか？', '取り除く')) return;
   for (const pg of project.pages) { for (const pn of pg.panels) if (pn.img && pn.img.asset === id) pn.img = null; pg.items = pg.items.filter(it => !(it.type === 'image' && it.asset === id)); }
-  delete project.assets[id]; imgCache.delete(id); libThumbs.delete(id); lumCache.delete(id); idbAssets.delete(id);
+  delete project.assets[id]; forgetAsset(id);
   if (ed.sel && !selectedObj()) ed.sel = null;
   commit(); renderLibrary(); buildProps(); scheduleAutosave();
+}
+function forgetAsset(id) { imgCache.delete(id); libThumbs.delete(id); lumCache.delete(id); idbAssets.delete(id); }
+async function pruneUnusedAssets() {
+  const used = usedAssets(), n = Object.keys(project.assets).filter(id => !used.has(id)).length;
+  if (!n) { toast('使っていない画像はありません'); return; }
+  if (!await confirmBox('どのページでも使っていない画像 ' + n + '枚を一覧から削除します。よろしいですか？', '削除する')) return;
+  for (const id of removeUnusedAssets()) forgetAsset(id);
+  renderLibrary(); scheduleAutosave();
+  toast('使っていない画像を' + n + '枚削除しました');
 }
 function setPanelImage(pn, id) { pn.img = newPanelImage(id); fitImage(pn, 'cover'); }
 function placeAssets(ids, firstPanel, p) {
@@ -729,6 +735,7 @@ function wireUI() {
   $('#pgDown').addEventListener('click', () => movePage(1));
   $('#libAdd').addEventListener('click', () => pickImageFor(null, true));
   $('#libAuto').addEventListener('click', autoPlace);
+  $('#libPrune').addEventListener('click', pruneUnusedAssets);
   for (const t of $$('.rtab')) t.addEventListener('click', () => {
     for (const x of $$('.rtab')) { x.classList.toggle('on', x === t); x.setAttribute('aria-selected', String(x === t)); }
     $('#props').hidden = t.dataset.tab !== 'props'; $('#layers').hidden = t.dataset.tab !== 'layers';
