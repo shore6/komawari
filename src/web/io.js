@@ -2,8 +2,30 @@
 function readDataURL(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); }); }
 function decodeImage(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('decode')); i.src = src; }); }
 const isImageFile = f => (f.type || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(f.name || '');
+// Reuse an asset that already holds the same image instead of storing a second copy.
+// Assets are compared by their final data URL; files that were re-encoded on import
+// (large or non-data-URL images) are also matched by a hash of the original file.
+const importedFiles = new Map(); // hash of original data URL -> { id, src }
+async function sha256(s) {
+  if (!(globalThis.crypto && crypto.subtle)) return null;
+  try { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+  catch (err) { return null; }
+}
+function findAssetBySrc(src) {
+  for (const a of Object.values(project.assets)) if (a.src.length === src.length && a.src === src) return a.id;
+  return null;
+}
+function knownImport(key) {
+  const k = key && importedFiles.get(key), a = k && project.assets[k.id];
+  return a && a.src === k.src ? a.id : null;
+}
 async function importImageFile(f) {
-  const src0 = await readDataURL(f), img = await decodeImage(src0);
+  const src0 = await readDataURL(f);
+  const same0 = findAssetBySrc(src0);
+  if (same0) return same0;
+  const key = await sha256(src0), known = knownImport(key);
+  if (known) return known;
+  const img = await decodeImage(src0);
   let w = img.naturalWidth, h = img.naturalHeight, src = src0;
   if (!w || !h) throw new Error('empty');
   const MAX = 4096;
@@ -14,9 +36,10 @@ async function importImageFile(f) {
     src = /jpe?g/i.test(f.type) ? c.toDataURL('image/jpeg', 0.92) : c.toDataURL('image/png');
     w = c.width; h = c.height;
   }
-  const id = uid('a');
-  project.assets[id] = { id, name: f.name || '画像', src, w, h };
-  await loadAssetImage(id);
+  const same = src === src0 ? null : findAssetBySrc(src);
+  const id = same || uid('a');
+  if (!same) { project.assets[id] = { id, name: f.name || '画像', src, w, h }; await loadAssetImage(id); }
+  if (key && src !== src0) importedFiles.set(key, { id, src });
   return id;
 }
 async function importImages(files) {
