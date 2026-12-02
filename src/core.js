@@ -174,6 +174,18 @@ function makeImageItem(assetId, x, y, maxSide) {
   const a = project.assets[assetId], s = Math.min(maxSide / a.w, maxSide / a.h);
   return Object.assign(baseItem('image', x, y, a.w * s, a.h * s), { asset: assetId, keep: true, crop: null, fx: false, fy: false, gray: false, bright: 100, contrast: 100, mode: 'normal', thr: 128, dot: Math.max(3, Math.round(U() * 0.6)) });
 }
+/* Ids of the images used on the pages (panel images and free images). */
+function usedAssetIds() {
+  const s = new Set();
+  for (const pg of project.pages) { for (const pn of pg.panels) if (pn.img) s.add(pn.img.asset); for (const it of pg.items) if (it.type === 'image') s.add(it.asset); }
+  return s;
+}
+/* Delete every image in the library that no page uses; returns the deleted ids. */
+function removeUnusedAssets() {
+  const used = usedAssetIds(), ids = Object.keys(project.assets).filter(id => !used.has(id));
+  for (const id of ids) delete project.assets[id];
+  return ids;
+}
 /* Trimming of a free image: crop is { x, y, w, h } as fractions (0-1) of the original image,
    or null for the whole image. The item's box (w, h) always shows exactly the cropped part. */
 const MIN_CROP = 0.01;

@@ -308,6 +308,7 @@ body.show-right #right{transform:none;visibility:visible}
       <div class="btnrow">
         <button class="sb" id="libAdd" type="button" title="画像ファイルを読み込む"><i data-i="plus"></i>画像を追加</button>
         <button class="sb" id="libAuto" type="button" title="まだ使っていない画像を、空いているコマへ読み順に入れます"><i data-i="auto"></i>空きコマへ配置</button>
+        <button class="sb icon danger" id="libPrune" type="button" title="どのページでも使っていない画像をまとめて削除" aria-label="使っていない画像をまとめて削除"><i data-i="trash"></i></button>
       </div>
     </section>
   </aside>
@@ -659,6 +660,18 @@ function makeEffect(kind, box, clip, o = {}) {
 function makeImageItem(assetId, x, y, maxSide) {
   const a = project.assets[assetId], s = Math.min(maxSide / a.w, maxSide / a.h);
   return Object.assign(baseItem('image', x, y, a.w * s, a.h * s), { asset: assetId, keep: true, crop: null, fx: false, fy: false, gray: false, bright: 100, contrast: 100, mode: 'normal', thr: 128, dot: Math.max(3, Math.round(U() * 0.6)) });
+}
+/* Ids of the images used on the pages (panel images and free images). */
+function usedAssetIds() {
+  const s = new Set();
+  for (const pg of project.pages) { for (const pn of pg.panels) if (pn.img) s.add(pn.img.asset); for (const it of pg.items) if (it.type === 'image') s.add(it.asset); }
+  return s;
+}
+/* Delete every image in the library that no page uses; returns the deleted ids. */
+function removeUnusedAssets() {
+  const used = usedAssetIds(), ids = Object.keys(project.assets).filter(id => !used.has(id));
+  for (const id of ids) delete project.assets[id];
+  return ids;
 }
 /* Trimming of a free image: crop is { x, y, w, h } as fractions (0-1) of the original image,
    or null for the whole image. The item's box (w, h) always shows exactly the cropped part. */
@@ -3306,17 +3319,14 @@ function libThumb(id) {
   t = c.toDataURL('image/png'); libThumbs.set(id, t);
   return t;
 }
-function usedAssets() {
-  const s = new Set();
-  for (const pg of project.pages) { for (const pn of pg.panels) if (pn.img) s.add(pn.img.asset); for (const it of pg.items) if (it.type === 'image') s.add(it.asset); }
-  return s;
-}
+const usedAssets = usedAssetIds;
 function renderLibrary() {
   const g = $('#libGrid');
   if (!g || !project) return;
   g.textContent = '';
   const ids = Object.keys(project.assets);
   $('#libCount').textContent = ids.length ? ids.length + '枚' : '';
+  $('#libPrune').disabled = !ids.length;
   if (!ids.length) { g.append(el('div', { class: 'empty', text: '読み込んだ画像がここに並びます。「画像を追加」を押すか、ページへ直接ドロップしてください。' })); return; }
   const used = usedAssets();
   for (const id of ids) {
@@ -3335,9 +3345,18 @@ async function removeAsset(id) {
   const used = usedAssets().has(id);
   if (used && !await confirmBox('この画像はページで使われています。ページからも取り除きますか？', '取り除く')) return;
   for (const pg of project.pages) { for (const pn of pg.panels) if (pn.img && pn.img.asset === id) pn.img = null; pg.items = pg.items.filter(it => !(it.type === 'image' && it.asset === id)); }
-  delete project.assets[id]; imgCache.delete(id); libThumbs.delete(id); lumCache.delete(id); idbAssets.delete(id);
+  delete project.assets[id]; forgetAsset(id);
   if (ed.sel && !selectedObj()) ed.sel = null;
   commit(); renderLibrary(); buildProps(); scheduleAutosave();
+}
+function forgetAsset(id) { imgCache.delete(id); libThumbs.delete(id); lumCache.delete(id); idbAssets.delete(id); }
+async function pruneUnusedAssets() {
+  const used = usedAssets(), n = Object.keys(project.assets).filter(id => !used.has(id)).length;
+  if (!n) { toast('使っていない画像はありません'); return; }
+  if (!await confirmBox('どのページでも使っていない画像 ' + n + '枚を一覧から削除します。よろしいですか？', '削除する')) return;
+  for (const id of removeUnusedAssets()) forgetAsset(id);
+  renderLibrary(); scheduleAutosave();
+  toast('使っていない画像を' + n + '枚削除しました');
 }
 function setPanelImage(pn, id) { pn.img = newPanelImage(id); fitImage(pn, 'cover'); }
 function placeAssets(ids, firstPanel, p) {
@@ -3488,6 +3507,7 @@ function wireUI() {
   $('#pgDown').addEventListener('click', () => movePage(1));
   $('#libAdd').addEventListener('click', () => pickImageFor(null, true));
   $('#libAuto').addEventListener('click', autoPlace);
+  $('#libPrune').addEventListener('click', pruneUnusedAssets);
   for (const t of $$('.rtab')) t.addEventListener('click', () => {
     for (const x of $$('.rtab')) { x.classList.toggle('on', x === t); x.setAttribute('aria-selected', String(x === t)); }
     $('#props').hidden = t.dataset.tab !== 'props'; $('#layers').hidden = t.dataset.tab !== 'layers';

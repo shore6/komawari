@@ -40,6 +40,11 @@ check(ca.ok && ci && ci.crop.join() === '0.25,0,0.5,0.5' && Math.abs(ci.box[3] -
 let badCrop;
 try { execFileSync(process.execPath, [bin, 'apply', path.join(dir, 'story.manga.json'), '-'], { input: JSON.stringify([{ op: 'image', page: 1, panel: 1, crop: [0, 0, 0.5, 0.5] }]), encoding: 'utf8' }); } catch (err) { badCrop = JSON.parse(err.stdout); }
 check(badCrop && badCrop.ok === false && /zoom/.test(badCrop.hint), 'コマの画像に crop を付けるとヒントが返る');
+fs.writeFileSync(path.join(dir, 'prune.json'), JSON.stringify([{ op: 'clear', page: 1, what: 'images' }, { op: 'remove', id: 'crop1' }, { op: 'clear', page: 2, what: 'images' }, { op: 'image', page: 1, panel: 1, asset: 'img1' }, { op: 'assets.prune' }]));
+const pr = run('apply', path.join(dir, 'story.manga.json'), path.join(dir, 'prune.json')), pruned = pr.results[4];
+const after = run('info', path.join(dir, 'story.manga.json')).assets;
+// person.jpg and hills.jpg are no longer used; sky.jpg (put back) and the free chara.png stay
+check(pr.ok && pruned.removed.map(x => x.name).sort().join() === 'hills.jpg,person.jpg' && after.map(a => a.id).join() === 'img1,img4' && after.every(a => a.used), '使っていない画像をまとめて削除でき、使っている画像は残る');
 const r = run('render', path.join(dir, 'story.manga.json'), '-o', path.join(dir, 'final', 'p{n}.jpg'), '--page', 'all', '--scale', '0.5');
 check(r.ok && r.files.length === 2 && r.files[0].width === 910, 'JPEGで縮小書き出しできる');
 let bad;
