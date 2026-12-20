@@ -679,7 +679,7 @@ function createNew(st) {
   resetHistory(); refreshAll(); fitView(); scheduleAutosave();
   toast('新しい作品を作りました。画像をコマにドロップして始めましょう');
 }
-function clearCaches() { imgCache.clear(); lumCache.clear(); procCache.clear(); layoutCache.clear(); fontReq.clear(); libThumbs.clear(); }
+function clearCaches() { imgCache.clear(); lumCache.clear(); procCache.clear(); svgImgCache.clear(); layoutCache.clear(); fontReq.clear(); libThumbs.clear(); }
 function refreshAll() { $('#projName').value = project.name; renderPages(); renderLibrary(); buildProps(); renderLayers(); requestRender(); updateHistButtons(); updateDirty(); }
 
 /* ================= shape menu (図形) ================= */

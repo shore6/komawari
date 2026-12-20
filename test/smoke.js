@@ -47,6 +47,8 @@ const after = run('info', path.join(dir, 'story.manga.json')).assets;
 check(pr.ok && pruned.removed.map(x => x.name).sort().join() === 'hills.jpg,person.jpg' && after.map(a => a.id).join() === 'img1,img4' && after.every(a => a.used), '使っていない画像をまとめて削除でき、使っている画像は残る');
 const r = run('render', path.join(dir, 'story.manga.json'), '-o', path.join(dir, 'final', 'p{n}.jpg'), '--page', 'all', '--scale', '0.5');
 check(r.ok && r.files.length === 2 && r.files[0].width === 910, 'JPEGで縮小書き出しできる');
+const sv = run('render', path.join(dir, 'story.manga.json'), '-o', path.join(dir, 'vector', 'p{n}.svg'), '--page', 'all', '--dpi', '600');
+check(sv.ok && sv.files.length === 2 && sv.files.every(f => f.unit === 'mm' && f.width === 182 && /\.svg$/.test(f.file) && fs.readFileSync(f.file, 'utf8').includes('viewBox="0 0 1820 2570"')) && sv.warnings.some(w => /--dpi/.test(w)), '拡張子 .svg でSVGに書き出せる（--dpi は使わず実寸のmm）');
 let bad;
 try { execFileSync(process.execPath, [bin, 'validate', '-'], { input: '[{"op":"bubbel","text":"x"}]', encoding: 'utf8' }); } catch (err) { bad = JSON.parse(err.stdout); }
 check(bad && bad.ok === false && /bubble/.test(bad.hint), '間違いには直し方のヒントが返る');

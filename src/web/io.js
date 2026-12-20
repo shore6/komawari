@@ -217,23 +217,26 @@ function openExport() {
   hI.addEventListener('input', () => { const v = parseFloat(hI.value); if (v > 0) { st.width = v * W / H; wI.value = String(Math.round(st.width)); upd(); } });
   const qRow = field('画質', range(st, 'q', { id: 'xq', min: 0.5, max: 1, step: 0.01, pct: true, silent: true }));
   const tRow = chk(st, 'transparent', 'コマの外側（余白）を透明にする', { id: 'xt', silent: true });
-  const vis = () => { qRow.hidden = st.fmt === 'png'; tRow.hidden = st.fmt === 'jpeg'; };
-  const body = el('div', { class: 'form' },
-    n > 1 ? field('対象', seg(st, 'scope', [['page', 'このページ（' + (ed.pi + 1) + '）'], ['all', '全' + n + 'ページ（ZIP）']], { id: 'xscope', silent: true })) : null,
-    field('形式', seg(st, 'fmt', [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP']], { id: 'xfmt', silent: true, on: vis })),
+  const sizeRows = [
     el('div', { class: 'two' }, field('幅 px', wI), field('高さ px', hI)),
     el('div', { class: 'btns' }, [0.5, 1, 2, 3, 4].map(k => btn('×' + k, () => setW(W * k)))),
     el('div', { class: 'btns' }, btn('幅1080px', () => setW(1080)), btn('幅2048px', () => setW(2048)), btn('幅3840px（4K）', () => setW(3840)),
       mm ? btn('印刷用 350dpi', () => setW(mm[0] / 25.4 * 350)) : null, mm ? btn('印刷用 600dpi', () => setW(mm[0] / 25.4 * 600)) : null),
-    info, warn, qRow, tRow,
-    note('文字・吹き出し・効果線はベクターで描き直すので、大きくしてもにじみません。読み込んだ画像は元の解像度までがきれいに出ます。'));
+    info, warn];
+  const rasterNote = note('文字・吹き出し・効果線はベクターで描き直すので、大きくしてもにじみません。読み込んだ画像は元の解像度までがきれいに出ます。');
+  const svgNote = note('SVGはベクター形式なので解像度の指定はいりません' + (mm ? '（大きさは ' + mm[0] + '×' + mm[1] + 'mm）' : '') + '。コマ・吹き出し・効果線・トーンは図形のまま、セリフは文字のまま入り、画像は埋め込まれます。文字はフォント名で記録されるため、同じフォントがない環境では別のフォントで表示されます。');
+  const vis = () => { const svg = st.fmt === 'svg'; for (const r of sizeRows) r.hidden = svg; qRow.hidden = st.fmt === 'png' || svg; tRow.hidden = st.fmt === 'jpeg'; rasterNote.hidden = svg; svgNote.hidden = !svg; };
+  const body = el('div', { class: 'form' },
+    n > 1 ? field('対象', seg(st, 'scope', [['page', 'このページ（' + (ed.pi + 1) + '）'], ['all', '全' + n + 'ページ（ZIP）']], { id: 'xscope', silent: true })) : null,
+    field('形式', seg(st, 'fmt', [['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP'], ['svg', 'SVG']], { id: 'xfmt', silent: true, on: vis })),
+    ...sizeRows, qRow, tRow, rasterNote, svgNote);
   setW(st.width); vis();
   openModal('画像として書き出し', body, [{ label: 'キャンセル', onClick: closeModal }, { label: '書き出す', primary: true, onClick: () => { closeModal(); runExport(st); } }]);
 }
 async function runExport(st) {
   const idxs = st.scope === 'all' ? project.pages.map((_, i) => i) : [ed.pi];
   const W = project.page.w, H = project.page.h, w = Math.max(1, Math.round(st.width)), h = Math.max(1, Math.round(st.width * H / W));
-  const mime = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' }[st.fmt] || 'image/png';
+  const mime = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' }[st.fmt] || 'image/png';
   busy(true, '書き出し中…');
   try {
     await prepareRender(idxs);
@@ -241,9 +244,11 @@ async function runExport(st) {
     for (const i of idxs) {
       busy(true, idxs.length > 1 ? '書き出し中… ' + (files.length + 1) + ' / ' + idxs.length : '書き出し中…');
       await sleep(30);
-      const blob = await renderToBlob(project.pages[i], w, h, mime, st.q, st.transparent && st.fmt !== 'jpeg');
+      const blob = st.fmt === 'svg'
+        ? new Blob([renderPageSVG(project.pages[i], { transparent: st.transparent, title: project.name + (idxs.length > 1 || project.pages.length > 1 ? '（' + (i + 1) + 'ページ）' : '') })], { type: mime })
+        : await renderToBlob(project.pages[i], w, h, mime, st.q, st.transparent && st.fmt !== 'jpeg');
       if (!blob) throw new Error('mem');
-      const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : blob.type === 'image/svg+xml' ? 'svg' : 'png';
       files.push({ name: safeName(project.name) + '_p' + String(i + 1).padStart(2, '0') + '.' + ext, blob });
     }
     if (files.length === 1) { busy(false); await saveBlob(files[0].name, files[0].blob); }

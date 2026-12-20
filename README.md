@@ -1,6 +1,6 @@
 # komawari
 
-シンプルなマンガ作成ツールです。Webページ版と CLI 版があり、人間も AI もマンガを作れます。コマ割り・画像・吹き出し・効果音・効果線・トーン・図形をJSONで指定してマンガのページを組み立て、PNG / JPEG / WebP に好きな解像度で書き出します。LLMがそのまま使えるように、入力も出力もJSONで、間違えたときは直し方のヒントを返します。
+シンプルなマンガ作成ツールです。Webページ版と CLI 版があり、人間も AI もマンガを作れます。コマ割り・画像・吹き出し・効果音・効果線・トーン・図形をJSONで指定してマンガのページを組み立て、PNG / JPEG / WebP に好きな解像度で、またはベクター形式の SVG で書き出します。LLMがそのまま使えるように、入力も出力もJSONで、間違えたときは直し方のヒントを返します。
 
 作った作品ファイル（`.manga.json`）はWebアプリでそのまま開けるので、「LLMに下書きさせて、人が画面で仕上げる」使い方ができます。
 
@@ -26,9 +26,19 @@ komawari example work                     # サンプルの spec.json と画像�
 komawari build work/spec.json --render --annotate --width 1000
 komawari info work/spec.manga.json        # コマ番号・アイテムid・警告をJSONで確認
 komawari render work/spec.manga.json -o final/ --dpi 600   # 印刷用に書き出し
+komawari render work/spec.manga.json -o vector/ --format svg   # SVG（ベクター）で書き出し
 ```
 
 `--annotate` を付けたプレビューには、コマの読み順番号（青丸）とアイテムのid（赤ラベル）が入ります。
+
+## SVGで書き出す
+
+Webアプリでは「書き出し」で形式に「SVG」を選びます。CLI では `--format svg` を付けるか、`-o page.svg` のように拡張子を `.svg` にします。
+
+- コマ枠・吹き出し・効果線・トーン・図形はパスのまま、セリフや効果音は文字のまま入るので、Illustrator や Inkscape などで開いて手直しできます。コマやアイテムは id 付きのグループになっています
+- 大きさは用紙の実寸（B5なら182×257mm）です。実寸のない用紙サイズではページのpx、CLI で `--width` / `--height` / `--scale` を付けたときはそのpxになります。`--dpi` と `--quality` は使いません
+- 読み込んだ画像はファイルの中に埋め込まれます（同じ画像は1回だけ）。グレー・明るさ・コントラスト・2値化をかけた画像は、かけた状態で埋め込みます
+- 文字はフォント名で記録されます。開くPCに同じフォントがないと別のフォントで表示されるため、どこでも同じ見た目が必要なときは PNG を使ってください。ブラウザで開いたときは Google Fonts のフォントを読み込みます
 
 ## LLMに使わせる
 
@@ -77,12 +87,13 @@ kw.core.project.pages.push(kw.core.newPage());
 await kw.runOps([{ op: 'layout', page: 1, template: 'basic-5' }, { op: 'bubble', page: 1, panel: 1, text: 'やあ' }]);
 kw.saveProject('test.manga.json');
 const [png] = await kw.renderPages([0], { width: 2000 });   // png.buffer に画像
+const [svg] = await kw.renderPages([0], { format: 'svg' });  // svg.buffer にSVG（UTF-8）
 ```
 
 ## 注意点
 
 - Windows の PowerShell で標準入力に日本語のJSONを流すと文字化けすることがあるため、JSONはファイルに保存して渡すのが確実です
-- 書き出せる大きさは一辺16,384px・2億画素までです
+- PNG / JPEG / WebP で書き出せる大きさは一辺16,384px・2億画素までです
 
 ## ライセンス
 - MIT
