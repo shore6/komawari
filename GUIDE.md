@@ -1,6 +1,6 @@
 # komawari guide (for LLMs and agents)
 
-komawari is a CLI extracted from the core of "コマワリ工房" (Komawari Kobo). You build manga pages in JSON (panel layouts, images, speech bubbles, sound effects, effect lines, screentone, shapes) and export them as PNG / JPEG / WebP at any resolution. Project files (`.manga.json`) open as-is in the Komawari Kobo web app for manual touch-ups.
+komawari is a CLI extracted from the core of "コマワリ工房" (Komawari Kobo). You build manga pages in JSON (panel layouts, images, speech bubbles, sound effects, effect lines, screentone, shapes) and export them as PNG / JPEG / WebP at any resolution, or as vector SVG. Project files (`.manga.json`) open as-is in the Komawari Kobo web app for manual touch-ups.
 
 Every command prints a single JSON object. When it contains `"ok": false`, read `error` and `hint` (and `details` when there are several problems) and fix the input. `warnings` reports overlaps, items sticking out of their panel, columns that are too long, and missing fonts.
 
@@ -14,7 +14,7 @@ Note: error messages, hints and warnings are printed in Japanese. The common one
 3. Look at `previews/*.png`. With `--annotate`, panel reading-order numbers (blue circles) and item ids (red labels) are drawn on the image
 4. Write the fixes as an array of operations in `ops.json` and apply them:
    `komawari apply story.manga.json ops.json --render previews/ --annotate --width 1000`
-5. Final export: `komawari render story.manga.json -o final/ --dpi 600` (`--width 3000` or `--scale 2` also work)
+5. Final export: `komawari render story.manga.json -o final/ --dpi 600` (`--width 3000` or `--scale 2` also work). For vector output add `--format svg`
 
 Inspect the current state with `komawari info story.manga.json` (panel numbers and positions, item ids / positions / text, warnings).
 
@@ -29,10 +29,12 @@ Inspect the current state with `komawari info story.manga.json` (panel numbers a
 | `apply <file> <ops.json\|-> [-o other-file] [--render [outdir]] [--annotate]` | Apply operations (overwrites the file by default) |
 | `validate <json>` | Only validate a spec / ops file |
 | `info <file> [--page N]` | Print the project contents as JSON |
-| `render <file> [-o output] [--page N\|1,3\|2-4\|all] [--width W\|--height H\|--scale S\|--dpi D] [--format png\|jpeg\|webp] [--quality 0.92] [--transparent] [--annotate]` | Export images |
+| `render <file> [-o output] [--page N\|1,3\|2-4\|all] [--width W\|--height H\|--scale S\|--dpi D] [--format png\|jpeg\|webp\|svg] [--quality 0.92] [--transparent] [--annotate]` | Export images |
 | `fonts` / `fonts fetch <id…\|base\|all>` / `fonts add <ttf…> --project <file>` | Font status / download / embed into a project |
 
 If `-o` is a folder (ends with `/` or has no extension), files are named like `<title>_p01.png`. If it contains `{n}`, that is replaced with the page number.
+
+SVG (`--format svg`, or an output name ending in `.svg`): one vector file per page. Panel borders, bubbles, effect lines, screentone and shapes stay paths, dialogue and sound effects stay text (named fonts: the viewer needs them installed to look the same), images are embedded. Panels and items are groups whose `id` is the item id. The size is the paper's real size in mm (`"unit": "mm"` in the result), or px with `--width` / `--height` / `--scale`; `--dpi` and `--quality` do not apply. Use PNG for previews you look at, since text in an SVG depends on the fonts of whatever opens it.
 
 ## Coordinates and sizes
 

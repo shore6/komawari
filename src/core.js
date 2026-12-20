@@ -94,7 +94,11 @@ function segTouchesPoly(a, b, pts) {
 }
 function lineIntersect(p, r, q, s) { const den = V.cross(r, s); if (Math.abs(den) < 1e-9) return null; const t = V.cross(V.sub(q, p), s) / den; return [p[0] + r[0] * t, p[1] + r[1] * t]; }
 function distToSeg(p, a, b) { const ab = V.sub(b, a), t = clamp(V.dot(V.sub(p, a), ab) / (V.dot(ab, ab) || 1), 0, 1); return V.dist(p, [a[0] + ab[0] * t, a[1] + ab[1] * t]); }
-function polyPath(pts) { const p = new Path2D(); pts.forEach((q, i) => i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1])); p.closePath(); return p; }
+/* Paths are Path2D for canvases; while an SVG is being drawn (renderPageSVG) they are
+   SvgPath, which keeps its commands as SVG path data. */
+let recordPaths = false;
+const newPath = () => (recordPaths ? new SvgPath() : new Path2D());
+function polyPath(pts) { const p = newPath(); pts.forEach((q, i) => i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1])); p.closePath(); return p; }
 function validPoly(pts, ref) {
   const a = polyArea(pts);
   if (Math.abs(a) < 400 || (ref && Math.sign(a) !== Math.sign(polyArea(ref)))) return false;
@@ -580,7 +584,7 @@ const FIT = { ellipse: 1.3, round: 1.1, rect: 1.0, cloud: 1.45, spike: 1.5, burs
 const ellPerim = (a, b) => Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
 function ellR(hw, hh, a) { const c = Math.cos(a), s = Math.sin(a); return 1 / Math.sqrt((c * c) / (hw * hw) + (s * s) / (hh * hh)); }
 function bubblePath(it) {
-  const hw = Math.max(1, it.w / 2), hh = Math.max(1, it.h / 2), p = new Path2D(), R = mulberry32(it.seed || 7), m = Math.min(hw, hh), per = ellPerim(hw, hh);
+  const hw = Math.max(1, it.w / 2), hh = Math.max(1, it.h / 2), p = newPath(), R = mulberry32(it.seed || 7), m = Math.min(hw, hh), per = ellPerim(hw, hh);
   const pt = (a, k) => [Math.cos(a) * hw * k, Math.sin(a) * hh * k];
   switch (it.shape) {
     case 'rect': p.rect(-hw, -hh, hw * 2, hh * 2); break;
@@ -628,7 +632,7 @@ function tailGeom(it) {
   return { T, u, v: [-u[1], u[0]], r, dl };
 }
 function tailPath(it, g) {
-  const t = it.tail, p = new Path2D(), m = Math.min(it.w, it.h) / 2, bw = clamp(t.w, 0.02, 1) * m;
+  const t = it.tail, p = newPath(), m = Math.min(it.w, it.h) / 2, bw = clamp(t.w, 0.02, 1) * m;
   const B = V.mul(g.u, g.r * 0.62), b1 = V.add(B, V.mul(g.v, bw)), b2 = V.sub(B, V.mul(g.v, bw));
   p.moveTo(b1[0], b1[1]);
   if (t.style === 'curve') {
@@ -987,7 +991,16 @@ function procSource(id, im) {
   c = PLATFORM.createCanvas(w, h);
   const x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(img, 0, 0, w, h);
-  const data = x.getImageData(0, 0, w, h), d = data.data, B = (im.bright ?? 100) / 100, C = (im.contrast ?? 100) / 100, mono = im.mode === 'mono', gray = im.gray || mono, thr = im.thr ?? 128;
+  const data = x.getImageData(0, 0, w, h);
+  adjustPixels(data.data, im);
+  x.putImageData(data, 0, 0);
+  if (procCache.size > 12) procCache.delete(procCache.keys().next().value);
+  procCache.set(key, c);
+  return c;
+}
+/* the image adjustments on RGBA pixels: 2-tone, and grayscale / brightness / contrast where a canvas has no CSS filter */
+function adjustPixels(d, im) {
+  const B = (im.bright ?? 100) / 100, C = (im.contrast ?? 100) / 100, mono = im.mode === 'mono', gray = im.gray || mono, thr = im.thr ?? 128;
   for (let i = 0; i < d.length; i += 4) {
     let r = d[i], g = d[i + 1], b = d[i + 2];
     if (gray) { const l = r * 0.299 + g * 0.587 + b * 0.114; r = g = b = l; }
@@ -995,16 +1008,14 @@ function procSource(id, im) {
     if (mono) { const v = (r * 0.299 + g * 0.587 + b * 0.114) >= thr ? 255 : 0; r = g = b = v; }
     d[i] = r; d[i + 1] = g; d[i + 2] = b;
   }
-  x.putImageData(data, 0, 0);
-  if (procCache.size > 12) procCache.delete(procCache.keys().next().value);
-  procCache.set(key, c);
-  return c;
 }
+const cssFilter = im => 'grayscale(' + (im.gray ? 1 : 0) + ') brightness(' + im.bright + '%) contrast(' + im.contrast + '%)';
 function pickSource(id, im, ctx) {
+  if (ctx.isSVG) return svgImageSource(id, im);
   const img = PLATFORM.image(id);
   if (im.mode === 'mono') return procSource(id, im) || img;
   if (im.gray || im.bright !== 100 || im.contrast !== 100) {
-    if (PLATFORM.supportsFilter) { ctx.filter = 'grayscale(' + (im.gray ? 1 : 0) + ') brightness(' + im.bright + '%) contrast(' + im.contrast + '%)'; return img; }
+    if (PLATFORM.supportsFilter) { ctx.filter = cssFilter(im); return img; }
     return procSource(id, im) || img;
   }
   return img;
@@ -1042,7 +1053,9 @@ function renderPage(ctx, page, o = {}) {
   for (const it of page.items) if (!it.hidden && it.clip && ids.has(it.clip)) { let a = byPanel.get(it.clip); if (!a) byPanel.set(it.clip, a = []); a.push(it); }
   for (const pn of page.panels) {
     const path = polyPath(pn.pts);
-    ctx.save(); ctx.clip(path);
+    ctx.save();
+    if (ctx.svgGroup) ctx.svgGroup(pn.id, 'panel');
+    ctx.clip(path);
     if (pn.fill && pn.fill !== 'none') { ctx.fillStyle = pn.fill; ctx.fill(path); }
     if (pn.img) drawPanelImage(ctx, pn);
     const list = byPanel.get(pn.id);
@@ -1050,10 +1063,13 @@ function renderPage(ctx, page, o = {}) {
     else if (o.panelHint && !pn.img) o.panelHint(ctx, pn);
     ctx.restore();
   }
+  ctx.save();
+  if (ctx.svgGroup) ctx.svgGroup('frames', 'frames');
   for (const pn of page.panels) {
     const bw = pn.bw == null ? L.bw : pn.bw;
     if (bw > 0) { ctx.lineWidth = bw; ctx.strokeStyle = pn.bc || L.bc; ctx.lineJoin = 'miter'; ctx.miterLimit = 12; ctx.stroke(polyPath(pn.pts)); }
   }
+  ctx.restore();
   for (const it of page.items) if (!it.hidden && !(it.clip && ids.has(it.clip))) drawItem(ctx, it);
   ctx.restore();
 }
@@ -1075,6 +1091,7 @@ function drawPanelImage(ctx, pn) {
 }
 function drawItem(ctx, it) {
   ctx.save();
+  if (ctx.svgGroup) ctx.svgGroup(it.id, it.type === 'effect' ? it.kind : it.type);
   ctx.globalAlpha *= clamp(it.opacity ?? 1, 0, 1);
   ctx.translate(it.x, it.y);
   if (it.rot) ctx.rotate(rad(it.rot));
@@ -1088,7 +1105,7 @@ function drawItem(ctx, it) {
   ctx.restore();
 }
 function drawShape(ctx, it) {
-  const path = traceShape(new Path2D(), it), hw = Math.max(0.5, it.w / 2), hh = Math.max(0.5, it.h / 2);
+  const path = traceShape(newPath(), it), hw = Math.max(0.5, it.w / 2), hh = Math.max(0.5, it.h / 2);
   if (it.fill && it.fill !== 'none') {
     if (!TONE_PATTERNS.includes(it.pattern)) { ctx.fillStyle = it.fill; ctx.fill(path); }
     else { ctx.save(); ctx.clip(path); tonePattern(ctx, it, hw, hh, it.fill); ctx.restore(); }
@@ -1103,7 +1120,7 @@ function drawShape(ctx, it) {
   if (it.line === 'dashed') ctx.setLineDash([sw * 3, sw * 2]);
   else if (it.line === 'dotted') ctx.setLineDash([0.001, lw * 2]);
   if (al === 'inside') ctx.clip(path);
-  else if (al === 'outside') { const R = Math.hypot(hw, hh) * 2 + lw * 2 + 10, inv = new Path2D(); inv.rect(-R, -R, R * 2, R * 2); traceShape(inv, it); ctx.clip(inv, 'evenodd'); }
+  else if (al === 'outside') { const R = Math.hypot(hw, hh) * 2 + lw * 2 + 10, inv = newPath(); inv.rect(-R, -R, R * 2, R * 2); traceShape(inv, it); ctx.clip(inv, 'evenodd'); }
   ctx.stroke(path);
   ctx.restore();
 }
@@ -1199,7 +1216,7 @@ function drawSpeed(ctx, it) {
 }
 function drawFlash(ctx, it) {
   const hw = it.w / 2, hh = it.h / 2, R = mulberry32(it.seed || 1), n = clamp(it.count | 0, 3, 1500);
-  const irx = Math.max(1, it.ir * hw), iry = Math.max(1, it.ir * hh), sp = new Path2D();
+  const irx = Math.max(1, it.ir * hw), iry = Math.max(1, it.ir * hh), sp = newPath();
   for (let i = 0; i < n; i++) {
     const a = (i + R() * 0.8) / n * TAU, c = Math.cos(a), s = Math.sin(a), L = it.lmin + R() * (1 - it.lmin);
     const P0 = [c * irx * 0.86, s * iry * 0.86], tip = [c * (irx + (hw - irx) * L), s * (iry + (hh - iry) * L)];
@@ -1213,7 +1230,7 @@ function drawFlash(ctx, it) {
   ctx.restore();
 }
 function drawTone(ctx, it) {
-  const hw = it.w / 2, hh = it.h / 2, clipP = new Path2D();
+  const hw = it.w / 2, hh = it.h / 2, clipP = newPath();
   if (it.shape === 'ellipse') clipP.ellipse(0, 0, Math.max(1, hw), Math.max(1, hh), 0, 0, TAU); else clipP.rect(-hw, -hh, it.w, it.h);
   ctx.save(); ctx.clip(clipP);
   if (it.pattern === 'solid') { ctx.fillStyle = it.color; ctx.fill(clipP); } else tonePattern(ctx, it, hw, hh, it.color);
@@ -1244,4 +1261,379 @@ function tonePattern(ctx, it, hw, hh, color) {
     ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); cnt++;
   }
   ctx.fill();
+}
+
+/* ================= SVG export =================
+   SvgContext takes the same Canvas 2D calls that renderPage makes and writes them out
+   as SVG elements, so an SVG is drawn by exactly the same code as a PNG. Every element
+   carries its whole transform (there are no transformed groups), so clip paths are all
+   in page coordinates; a clip opens a <g clip-path> that ends at the matching restore(). */
+const sn = v => { const r = Math.round(v * 100) / 100; return r === 0 ? '0' : String(r); };
+const snp = (v, k = 1e5) => { const r = Math.round(v * k) / k; return r === 0 ? '0' : String(r); };
+const xmlEsc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''); // characters XML does not allow
+const IDENT = [1, 0, 0, 1, 0, 0];
+const matMul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+function svgTransform(m) {
+  if (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1) return m[4] || m[5] ? ' transform="translate(' + sn(m[4]) + ' ' + sn(m[5]) + ')"' : '';
+  return ' transform="matrix(' + snp(m[0]) + ' ' + snp(m[1]) + ' ' + snp(m[2]) + ' ' + snp(m[3]) + ' ' + snp(m[4], 1e3) + ' ' + snp(m[5], 1e3) + ')"';
+}
+/* A CSS colour as the canvas reads it ('#rrggbb' or 'rgba(r, g, b, a)'), or null when the canvas would ignore it. */
+const colorCache = new Map();
+function cssColor(v) {
+  if (typeof v !== 'string') return null;
+  let c = colorCache.get(v);
+  if (c !== undefined) return c;
+  mctx.fillStyle = '#000000'; mctx.fillStyle = v; const a = mctx.fillStyle;
+  mctx.fillStyle = '#ffffff'; mctx.fillStyle = v; const b = mctx.fillStyle;
+  c = a === b && typeof a === 'string' ? a : null;
+  if (colorCache.size > 500) colorCache.clear();
+  colorCache.set(v, c);
+  return c;
+}
+/* fill="…" / stroke="…" with its opacity, or null when fully transparent */
+function svgPaint(kind, c) {
+  let hex = c, a = 1;
+  const m = /^rgba?\(([^)]*)\)$/.exec(c);
+  if (m) {
+    const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    hex = '#' + p.slice(0, 3).map(v => clamp(Math.round(v) || 0, 0, 255).toString(16).padStart(2, '0')).join('');
+    if (p.length > 3) a = clamp(p[3], 0, 1);
+  }
+  if (!(a > 0)) return null;
+  return ' ' + kind + '="' + xmlEsc(hex) + '"' + (a < 1 ? ' ' + kind + '-opacity="' + snp(a, 1e3) + '"' : '');
+}
+/* weight, style, size and family list from a canvas font string ("700 21px "Yu Gothic", sans-serif") */
+const fontParseCache = new Map();
+function parseFont(f) {
+  let r = fontParseCache.get(f);
+  if (r) return r;
+  const m = /^\s*(.*?)\s*([\d.]+)px(?:\s*\/\s*\S+)?\s+(.+?)\s*$/.exec(f) || [null, '', '10', 'sans-serif'];
+  r = { weight: 400, style: '', size: +m[2], family: m[3] };
+  for (const t of m[1].split(/\s+/)) { if (/^\d{3}$/.test(t)) r.weight = +t; else if (t === 'bold') r.weight = 700; else if (t === 'italic' || t === 'oblique') r.style = t; }
+  if (fontParseCache.size > 500) fontParseCache.clear();
+  fontParseCache.set(f, r);
+  return r;
+}
+/* How far below a canvas text baseline the alphabetic baseline lies (null when this platform cannot measure it) */
+const baselineCache = new Map();
+function baselineShift(font, base) {
+  if (base === 'alphabetic') return 0;
+  const key = font + '\u0001' + base;
+  if (baselineCache.has(key)) return baselineCache.get(key);
+  const keep = mctx.textBaseline;
+  mctx.font = font;
+  mctx.textBaseline = 'alphabetic'; const a = mctx.measureText('M').actualBoundingBoxAscent;
+  mctx.textBaseline = base; const b = mctx.measureText('M').actualBoundingBoxAscent;
+  mctx.textBaseline = keep;
+  const v = Number.isFinite(a) && Number.isFinite(b) ? a - b : null;
+  if (baselineCache.size > 500) baselineCache.clear();
+  baselineCache.set(key, v);
+  return v;
+}
+const SVG_BASELINE = { middle: 'central', top: 'text-before-edge', hanging: 'hanging', bottom: 'text-after-edge', ideographic: 'ideographic' };
+/* "KW Antique" is the web app's own @font-face (kana from a mincho, the rest from a gothic, by
+   unicode-range). Other programs do not know it, so SVG text names those fonts instead, per run. */
+const SVG_ANTIQUE = [
+  '"Yu Mincho", YuMincho, "Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP"',
+  '"Yu Gothic", YuGothic, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP"',
+];
+/* [{ family, weight, text }]: the runs of a string with the fonts to name for them */
+function svgFontRuns(f, t) {
+  const m = /^\s*(["']?)KW Antique\1\s*(?:,\s*(.*))?$/.exec(f.family);
+  if (!m) return [{ family: f.family, weight: f.weight, text: t }];
+  const rest = m[2] ? ', ' + m[2] : '', bold = f.weight >= 600, runs = [];
+  for (const ch of t) {
+    const k = KANA_RE.test(ch) ? 0 : 1, last = runs[runs.length - 1];
+    if (last && last.k === k) last.text += ch;
+    else runs.push({ k, family: SVG_ANTIQUE[k] + rest, weight: k ? (bold ? 900 : 700) : (bold ? 800 : 600), text: ch });
+  }
+  return runs;
+}
+/* a font-family attribute: the platform may put the installed font first; quotes become ' where possible */
+function svgFamily(css) {
+  if (PLATFORM.svgFamily) css = PLATFORM.svgFamily(css) || css;
+  const seen = new Set(), list = [];
+  for (const m of css.matchAll(/\s*("[^"]*"|'[^']*'|[^,]+?)\s*(?:,|$)/g)) {
+    const name = m[1].replace(/^["']|["']$/g, '').toLowerCase();
+    if (m[1] && !seen.has(name)) { seen.add(name); list.push(m[1]); }
+  }
+  css = list.join(', ');
+  return xmlEsc(css.includes("'") ? css : css.replace(/"/g, "'"));
+}
+
+/* A path that keeps its commands as SVG path data (the Path2D calls the core uses). */
+class SvgPath {
+  constructor() { this.d = []; this.open = false; this.x = 0; this.y = 0; this.x0 = 0; this.y0 = 0; }
+  toString() { return this.d.join(''); }
+  moveTo(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.d.push('M' + sn(x) + ' ' + sn(y)); this.x = this.x0 = x; this.y = this.y0 = y; this.open = true;
+  }
+  lineTo(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (!this.open) { this.moveTo(x, y); return; }
+    this.d.push('L' + sn(x) + ' ' + sn(y)); this.x = x; this.y = y;
+  }
+  closePath() { if (!this.open) return; this.d.push('Z'); this.x = this.x0; this.y = this.y0; }
+  quadraticCurveTo(cx, cy, x, y) {
+    if (!this.open) this.moveTo(cx, cy);
+    this.d.push('Q' + sn(cx) + ' ' + sn(cy) + ' ' + sn(x) + ' ' + sn(y)); this.x = x; this.y = y;
+  }
+  bezierCurveTo(ax, ay, bx, by, x, y) {
+    if (!this.open) this.moveTo(ax, ay);
+    this.d.push('C' + sn(ax) + ' ' + sn(ay) + ' ' + sn(bx) + ' ' + sn(by) + ' ' + sn(x) + ' ' + sn(y)); this.x = x; this.y = y;
+  }
+  rect(x, y, w, h) { this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath(); }
+  arc(x, y, r, a0, a1, ccw) { this.ellipse(x, y, r, r, 0, a0, a1, ccw); }
+  ellipse(x, y, rx, ry, rot, a0, a1, ccw) {
+    let sw;
+    if (!ccw && a1 - a0 >= TAU) sw = TAU;
+    else if (ccw && a0 - a1 >= TAU) sw = -TAU;
+    else { sw = ((a1 - a0) % TAU + TAU) % TAU; if (ccw && sw) sw -= TAU; }
+    const cr = Math.cos(rot), sr = Math.sin(rot), at = t => { const c = Math.cos(t) * rx, s = Math.sin(t) * ry; return [x + c * cr - s * sr, y + c * sr + s * cr]; };
+    const p0 = at(a0);
+    if (!this.open) this.moveTo(p0[0], p0[1]);
+    else if (Math.abs(p0[0] - this.x) > 1e-6 || Math.abs(p0[1] - this.y) > 1e-6) this.lineTo(p0[0], p0[1]);
+    if (!sw || !(rx > 0) || !(ry > 0)) return;
+    // A whole turn is two half turns, with the radii written a little short: SVG viewers stretch
+    // radii that are too small to reach the end points so that they fit exactly, while a rounded
+    // radius that is a little long would flatten the curve. Other arcs go in quarter turns at most.
+    // End points are relative (short numbers: tones and halftones are many small circles).
+    const full = Math.abs(sw) >= TAU - 1e-9, n = full ? 2 : Math.max(1, Math.ceil(Math.abs(sw) / (Math.PI / 2) - 1e-9));
+    let ex = rx, ey = ry;
+    if (full) { const fx = Math.floor((rx - 0.01) * 100 + 1e-6) / 100, fy = Math.floor((ry - 0.01) * 100 + 1e-6) / 100; if (fx > 0 && fy > 0) { ex = fx; ey = fy; } }
+    const head = 'a' + sn(ex) + ' ' + sn(ey) + ' ' + snp(rot * 180 / Math.PI, 1e3) + ' 0 ' + (sw > 0 ? 1 : 0) + ' ';
+    for (let i = 1; i <= n; i++) { const p = at(a0 + sw * i / n); this.d.push(head + sn(p[0] - this.x) + ' ' + sn(p[1] - this.y)); this.x = p[0]; this.y = p[1]; }
+  }
+  arcTo(x1, y1, x2, y2, r) {
+    if (!this.open) this.moveTo(x1, y1);
+    const ax = this.x - x1, ay = this.y - y1, bx = x2 - x1, by = y2 - y1, la = Math.hypot(ax, ay), lb = Math.hypot(bx, by), cr = ax * by - ay * bx;
+    if (!(r > 0) || la < 1e-9 || lb < 1e-9 || Math.abs(cr) < 1e-9 * la * lb) { this.lineTo(x1, y1); return; }
+    const cos = (ax * bx + ay * by) / (la * lb), d = r * Math.sqrt((1 + cos) / (1 - cos));
+    const t1 = [x1 + ax / la * d, y1 + ay / la * d], t2 = [x1 + bx / lb * d, y1 + by / lb * d];
+    if (Math.abs(t1[0] - this.x) > 1e-6 || Math.abs(t1[1] - this.y) > 1e-6) this.lineTo(t1[0], t1[1]);
+    this.d.push('A' + sn(r) + ' ' + sn(r) + ' 0 0 ' + (cr < 0 ? 1 : 0) + ' ' + sn(t2[0]) + ' ' + sn(t2[1])); this.x = t2[0]; this.y = t2[1];
+  }
+}
+
+/* The subset of CanvasRenderingContext2D that the core draws with, writing SVG. */
+class SvgContext {
+  constructor(w, h) {
+    this.isSVG = true;
+    this.width = w; this.height = h;
+    this.root = { open: '', kids: [] };
+    this.defs = []; this.seq = 0; this.ids = new Set(); this.imageIds = new Map();
+    this.s = { m: IDENT, fill: '#000000', stroke: '#000000', lw: 1, join: 'miter', cap: 'butt', miter: 10, dash: [], dashOff: 0, alpha: 1, font: '10px sans-serif', align: 'start', base: 'alphabetic', node: this.root };
+    this.stack = []; this.path = new SvgPath(); this.pathM = null;
+    this.imageSmoothingEnabled = true; this.imageSmoothingQuality = 'low'; this.filter = 'none';
+  }
+  get fillStyle() { return this.s.fill; }
+  set fillStyle(v) { const c = cssColor(v); if (c) this.s.fill = c; }
+  get strokeStyle() { return this.s.stroke; }
+  set strokeStyle(v) { const c = cssColor(v); if (c) this.s.stroke = c; }
+  get lineWidth() { return this.s.lw; }
+  set lineWidth(v) { v = +v; if (v > 0 && Number.isFinite(v)) this.s.lw = v; }
+  get lineJoin() { return this.s.join; }
+  set lineJoin(v) { if (v === 'miter' || v === 'round' || v === 'bevel') this.s.join = v; }
+  get lineCap() { return this.s.cap; }
+  set lineCap(v) { if (v === 'butt' || v === 'round' || v === 'square') this.s.cap = v; }
+  get miterLimit() { return this.s.miter; }
+  set miterLimit(v) { v = +v; if (v > 0 && Number.isFinite(v)) this.s.miter = v; }
+  get lineDashOffset() { return this.s.dashOff; }
+  set lineDashOffset(v) { v = +v; if (Number.isFinite(v)) this.s.dashOff = v; }
+  get globalAlpha() { return this.s.alpha; }
+  set globalAlpha(v) { v = +v; if (v >= 0 && v <= 1) this.s.alpha = v; }
+  get font() { return this.s.font; }
+  set font(v) { if (typeof v === 'string' && v) this.s.font = v; }
+  get textAlign() { return this.s.align; }
+  set textAlign(v) { this.s.align = v; }
+  get textBaseline() { return this.s.base; }
+  set textBaseline(v) { this.s.base = v; }
+  setLineDash(a) {
+    if (!Array.isArray(a) || a.some(v => !(v >= 0) || !Number.isFinite(v))) return;
+    this.s.dash = a.length % 2 ? [...a, ...a] : [...a];
+  }
+  getLineDash() { return [...this.s.dash]; }
+
+  save() { this.stack.push(Object.assign({}, this.s)); }
+  restore() { if (this.stack.length) this.s = this.stack.pop(); }
+  translate(x, y) { this.s.m = matMul(this.s.m, [1, 0, 0, 1, x, y]); }
+  rotate(r) { const c = Math.cos(r), s = Math.sin(r); this.s.m = matMul(this.s.m, [c, s, -s, c, 0, 0]); }
+  scale(x, y) { this.s.m = matMul(this.s.m, [x, 0, 0, y, 0, 0]); }
+  transform(a, b, c, d, e, f) { this.s.m = matMul(this.s.m, [a, b, c, d, e, f]); }
+  setTransform(a, b, c, d, e, f) { this.s.m = a && typeof a === 'object' ? [a.a, a.b, a.c, a.d, a.e, a.f] : a === undefined ? IDENT : [a, b, c, d, e, f]; }
+  resetTransform() { this.s.m = IDENT; }
+  getTransform() { const m = this.s.m; return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; }
+
+  beginPath() { this.path = new SvgPath(); this.pathM = null; }
+  _p() { if (!this.pathM) this.pathM = this.s.m; return this.path; }
+  moveTo(x, y) { this._p().moveTo(x, y); }
+  lineTo(x, y) { this._p().lineTo(x, y); }
+  closePath() { this._p().closePath(); }
+  quadraticCurveTo(a, b, c, d) { this._p().quadraticCurveTo(a, b, c, d); }
+  bezierCurveTo(a, b, c, d, e, f) { this._p().bezierCurveTo(a, b, c, d, e, f); }
+  rect(x, y, w, h) { this._p().rect(x, y, w, h); }
+  arc(x, y, r, a0, a1, ccw) { this._p().arc(x, y, r, a0, a1, ccw); }
+  ellipse(x, y, rx, ry, rot, a0, a1, ccw) { this._p().ellipse(x, y, rx, ry, rot, a0, a1, ccw); }
+  arcTo(x1, y1, x2, y2, r) { this._p().arcTo(x1, y1, x2, y2, r); }
+  // fill(path?, rule?) / stroke(path?) / clip(path?, rule?): a path given here is in the current transform,
+  // the current path in the transform it was started in (as on a canvas)
+  _args(a, b) { return a instanceof SvgPath ? [a, b, this.s.m] : [this.path, a, this.pathM || this.s.m]; }
+
+  _id(p) { return 'kw-' + p + (++this.seq); }
+  _emit(el) { this.s.node.kids.push(el); }
+  _open(tag) { const g = { open: tag, kids: [] }; this.s.node.kids.push(g); this.s.node = g; }
+  _alpha() { return this.s.alpha < 1 ? ' opacity="' + snp(this.s.alpha, 1e3) + '"' : ''; }
+  _strokeAttrs() {
+    const s = this.s;
+    return ' stroke-width="' + snp(s.lw, 1e3) + '"' + (s.join !== 'miter' ? ' stroke-linejoin="' + s.join + '"' : ' stroke-miterlimit="' + snp(s.miter, 1e3) + '"') +
+      (s.cap !== 'butt' ? ' stroke-linecap="' + s.cap + '"' : '') +
+      (s.dash.length && s.dash.some(v => v > 0) ? ' stroke-dasharray="' + s.dash.map(v => snp(v, 1e4)).join(' ') + '"' + (s.dashOff ? ' stroke-dashoffset="' + snp(s.dashOff, 1e3) + '"' : '') : '');
+  }
+  /* open a group named after a panel or an item; it ends at the matching restore() */
+  svgGroup(id, kind) {
+    let a = '';
+    if (typeof id === 'string' && /^[A-Za-z_][\w.-]*$/.test(id) && !id.startsWith('kw-') && !this.ids.has(id)) { this.ids.add(id); a = ' id="' + id + '"'; }
+    this._open('<g' + a + (kind ? ' class="' + xmlEsc(kind) + '"' : '') + '>');
+  }
+  fill(a, b) {
+    const [p, rule, m] = this._args(a, b), paint = svgPaint('fill', this.s.fill);
+    if (!p.d.length || !paint) return;
+    this._emit('<path d="' + p + '"' + paint + (rule === 'evenodd' ? ' fill-rule="evenodd"' : '') + this._alpha() + svgTransform(m) + '/>');
+  }
+  stroke(a) {
+    const [p, , m] = this._args(a), paint = svgPaint('stroke', this.s.stroke);
+    if (!p.d.length || !paint) return;
+    this._emit('<path d="' + p + '" fill="none"' + paint + this._strokeAttrs() + this._alpha() + svgTransform(m) + '/>');
+  }
+  clip(a, b) {
+    const [p, rule, m] = this._args(a, b), id = this._id('c');
+    this.defs.push('<clipPath id="' + id + '" clipPathUnits="userSpaceOnUse"><path d="' + (p.d.length ? p : 'M0 0') + '"' + (rule === 'evenodd' ? ' clip-rule="evenodd"' : '') + svgTransform(m) + '/></clipPath>');
+    this._open('<g clip-path="url(#' + id + ')">');
+  }
+  fillRect(x, y, w, h) { const p = new SvgPath(); p.rect(x, y, w, h); this.fill(p); }
+  strokeRect(x, y, w, h) { const p = new SvgPath(); p.rect(x, y, w, h); this.stroke(p); }
+  clearRect() {}
+  measureText(t) { mctx.font = this.s.font; return mctx.measureText(t); }
+  fillText(t, x, y) { this._text(t, x, y, true); }
+  strokeText(t, x, y) { this._text(t, x, y, false); }
+  _text(t, x, y, fill) {
+    t = String(t ?? '');
+    const paint = svgPaint(fill ? 'fill' : 'stroke', fill ? this.s.fill : this.s.stroke);
+    if (!t || !paint || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const f = parseFont(this.s.font), al = this.s.align, shift = baselineShift(this.s.font, this.s.base), runs = svgFontRuns(f, t);
+    const fontAttrs = r => ' font-family="' + svgFamily(r.family) + '"' + (r.weight !== 400 ? ' font-weight="' + r.weight + '"' : '');
+    let a = ' x="' + sn(x) + '" y="' + sn(y + (shift || 0)) + '"';
+    if (shift == null && SVG_BASELINE[this.s.base]) a += ' dominant-baseline="' + SVG_BASELINE[this.s.base] + '"';
+    if (runs.length === 1) a += fontAttrs(runs[0]);
+    a += ' font-size="' + snp(f.size, 1e3) + '"' + (f.style ? ' font-style="' + f.style + '"' : '');
+    if (al === 'center') a += ' text-anchor="middle"'; else if (al === 'right' || al === 'end') a += ' text-anchor="end"';
+    a += fill ? paint : ' fill="none"' + paint + this._strokeAttrs();
+    if (/^\s|\s$|\s\s/.test(t)) a += ' xml:space="preserve"';
+    const body = runs.length === 1 ? xmlEsc(t) : runs.map(r => '<tspan' + fontAttrs(r) + '>' + xmlEsc(r.text) + '</tspan>').join('');
+    this._emit('<text' + a + this._alpha() + svgTransform(this.s.m) + '>' + body + '</text>');
+  }
+  /* img: a source from svgImageSource, a canvas, or an image element with a data: URL */
+  drawImage(img, ...a) {
+    let href = null, iw = 0, ih = 0;
+    if (img && img.svgHref) { href = img.svgHref; iw = img.width; ih = img.height; }
+    else if (img && typeof img.toDataURL === 'function') { href = img.toDataURL('image/png'); iw = img.width; ih = img.height; }
+    else if (img && typeof img.src === 'string') { href = img.src; iw = img.naturalWidth || img.width; ih = img.naturalHeight || img.height; }
+    if (!href || !(iw > 0) || !(ih > 0)) return;
+    let sx = 0, sy = 0, sw = iw, sh = ih, dx, dy, dw, dh;
+    if (a.length >= 8) [sx, sy, sw, sh, dx, dy, dw, dh] = a;
+    else if (a.length >= 4) [dx, dy, dw, dh] = a;
+    else { [dx, dy] = a; dw = iw; dh = ih; }
+    if (![sx, sy, sw, sh, dx, dy, dw, dh].every(Number.isFinite) || !dw || !dh || !sw || !sh) return;
+    let id = this.imageIds.get(href);
+    if (!id) {
+      id = this._id('img'); this.imageIds.set(href, id);
+      this.defs.push('<image id="' + id + '" width="' + iw + '" height="' + ih + '" preserveAspectRatio="none" xlink:href="' + xmlEsc(href) + '"/>');
+    }
+    const kx = dw / sw, ky = dh / sh, use = '<use xlink:href="#' + id + '"' + this._alpha() + svgTransform(matMul(this.s.m, [kx, 0, 0, ky, dx - sx * kx, dy - sy * ky])) + '/>';
+    if (sx <= 0 && sy <= 0 && sx + sw >= iw && sy + sh >= ih) { this._emit(use); return; }
+    const p = new SvgPath(), cid = this._id('c');
+    p.rect(dx, dy, dw, dh);
+    this.defs.push('<clipPath id="' + cid + '" clipPathUnits="userSpaceOnUse"><path d="' + p + '"' + svgTransform(this.s.m) + '/></clipPath>');
+    this._emit('<g clip-path="url(#' + cid + ')">' + use + '</g>');
+  }
+
+  /* the finished document; o: { width, height (attribute values), title, css } */
+  toSVG(o = {}) {
+    const body = [], ser = n => {
+      for (const k of n.kids) {
+        if (typeof k === 'string') { body.push(k); continue; }
+        const at = body.length; body.push(k.open);
+        ser(k);
+        if (body.length === at + 1) body.length = at; else body.push('</g>');
+      }
+    };
+    ser(this.root);
+    const W = sn(this.width), H = sn(this.height);
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="' + xmlEsc(o.width ?? W) + '" height="' + xmlEsc(o.height ?? H) + '" viewBox="0 0 ' + W + ' ' + H + '">\n' +
+      (o.title ? '<title>' + xmlEsc(o.title) + '</title>\n' : '') +
+      (o.css ? '<style type="text/css"><![CDATA[\n' + o.css.replace(/\]\]>/g, '') + '\n]]></style>\n' : '') +
+      (this.defs.length ? '<defs>\n' + this.defs.join('\n') + '\n</defs>\n' : '') +
+      body.join('\n') + '\n</svg>\n';
+  }
+}
+
+/* Images for the SVG: the original file when it is shown as is, otherwise a copy with
+   grayscale / brightness / contrast / 2-tone applied, at the image's full size. */
+const svgImgCache = new Map();
+function svgImageSource(id, im) {
+  const a = project.assets[id], img = PLATFORM.image(id);
+  if (!a || !img) return null;
+  const mono = im.mode === 'mono';
+  if (!mono && !im.gray && (im.bright ?? 100) === 100 && (im.contrast ?? 100) === 100) return { svgHref: a.src, width: a.w, height: a.h };
+  const key = [id, a.w, a.h, mono ? 1 : 0, im.gray ? 1 : 0, im.bright, im.contrast, mono ? im.thr : ''].join('|');
+  let r = svgImgCache.get(key);
+  if (r) return r;
+  // the same steps as on the canvas: a CSS filter where the platform has one, else the pixel maths
+  const c = PLATFORM.createCanvas(a.w, a.h), x = c.getContext('2d', { willReadFrequently: true });
+  if (!mono && PLATFORM.supportsFilter) { x.filter = cssFilter(im); x.drawImage(img, 0, 0, a.w, a.h); x.filter = 'none'; }
+  else {
+    x.drawImage(img, 0, 0, a.w, a.h);
+    const data = x.getImageData(0, 0, a.w, a.h);
+    adjustPixels(data.data, im);
+    x.putImageData(data, 0, 0);
+  }
+  const jpeg = !mono && /^data:image\/jpeg/i.test(a.src);
+  r = { svgHref: c.toDataURL(jpeg ? 'image/jpeg' : 'image/png', 0.92), width: a.w, height: a.h };
+  if (svgImgCache.size > 8) svgImgCache.delete(svgImgCache.keys().next().value);
+  svgImgCache.set(key, r);
+  return r;
+}
+/* Font rules for an SVG page: the fonts embedded in the project and the Google Fonts
+   the app uses (browsers that open the SVG load them). */
+function svgFontCSS(page) {
+  const ids = new Set();
+  for (const it of page.items) if (!it.hidden && (it.type === 'bubble' || it.type === 'text') && it.text) ids.add(it.font);
+  if (!ids.size) return '';
+  const fams = new Set(['Zen+Kaku+Gothic+New:wght@400;500;700']), faces = [];
+  for (const id of ids) {
+    const f = fontSpec(id);
+    if (f.web) fams.add(f.web);
+    if (f.id === 'dela') fams.add('Dela+Gothic+One');
+    if (f.id === 'antique') fams.add('Zen+Antique');
+    if (typeof f.id === 'string' && f.id.startsWith('custom:')) {
+      const name = f.id.slice(7).replace(/["\\;{}]/g, ''), pf = project.fonts.find(x => x.name.replace(/["\\;{}]/g, '') === name);
+      if (pf) faces.push('@font-face{font-family:"' + name + '";src:url(' + pf.src + ')}');
+    }
+  }
+  return ['@import url("https://fonts.googleapis.com/css2?family=' + [...fams].join('&family=') + '&display=swap");', ...faces].join('\n');
+}
+/* One page as an SVG document (a string). o: { transparent, width, height, title, overlay(ctx) }.
+   width / height are the size attributes; by default the paper's size in mm, or the page's px. */
+function renderPageSVG(page, o = {}) {
+  const W = project.page.w, H = project.page.h, mm = project.page.mm, ctx = new SvgContext(W, H);
+  recordPaths = true;
+  try {
+    renderPage(ctx, page, { transparent: !!o.transparent });
+    if (o.overlay) o.overlay(ctx);
+  } finally { recordPaths = false; }
+  const size = o.width && o.height ? [o.width, o.height] : mm ? [mm[0] + 'mm', mm[1] + 'mm'] : [W, H];
+  return ctx.toSVG({ width: size[0], height: size[1], title: o.title, css: svgFontCSS(page) });
 }
